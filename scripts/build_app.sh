@@ -87,34 +87,37 @@ if [ -z "$sparkle_license" ]; then
 fi
 cp "$sparkle_license" "$bundled_sparkle_license"
 
-# Debug-Symbole entfernen, BEVOR signiert wird (strip macht eine vorhandene
-# Signatur ungültig). `swift build -c release` legt eine Debug-Map in jede
-# Binärdatei: für jede übersetzte Quelldatei einen Eintrag mit dem vollen Pfad
-# ihrer .o-Datei auf DIESEM Mac. Die App braucht das nicht, es verrät nur
-# Benutzernamen und Projektaufbau (gefunden am 2026-08-04). `strip -S` nimmt
-# genau diese Debug-Symbole und lässt die normale Symboltabelle stehen, damit
-# Absturzberichte lesbar bleiben. Xcode tut das bei Release-Builds von sich aus
-# (STRIP_STYLE=debugging), SwiftPM nicht.
-#
-# Ein ausdrücklich angeforderter Debug-Build behält seine Symbole: Ohne sie
-# könnte man ihn weder auf Quellzeilen debuggen noch einen lokalen Absturz
-# vernünftig lesen — und ausgeliefert wird er ohnehin nie.
-sign_arguments=("$bundle_path" -)
+symbol_uuids() {
+    xcrun dwarfdump --uuid "$1" | awk '/^UUID: / { print $2, $3 }' | LC_ALL=C sort
+}
+
+# Strip verändert nur die App-Kopie, nachdem das dSYM gesichert wurde.
+prepare_release_binary() {
+    local binary="$1" source="$2" before after
+    "$script_directory/archive-dsym.sh" "$source" "$symbols_root"
+    before="$(symbol_uuids "$source")"
+    strip -S -x "$binary"
+    after="$(symbol_uuids "$binary")"
+    if [ "$before" != "$after" ]; then
+        echo "Mach-O-UUID stimmt nicht mit dem Swift-Build überein: $binary" >&2
+        exit 70
+    fi
+}
+
+# Nur Release-Kopien verkleinern. Debug-Builds und SwiftPM-Ausgaben behalten
+# ihre Symbole für Quellzeilen im Debugger.
 if [ "$build_configuration" = "release" ]; then
-    strip -S "$contents_path/MacOS/PoorMansTextApp" "$bundled_cli"
-    sign_arguments+=(--strip-debug-symbols)
+    symbols_root="$project_root/release-symbols/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$contents_path/Info.plist")"
+    prepare_release_binary "$contents_path/MacOS/PoorMansTextApp" "$binary_directory/PoorMansTextApp"
+    prepare_release_binary "$bundled_cli" "$binary_directory/poormans-text"
 fi
 
-# Ad-hoc signieren über dasselbe Skript wie der Developer-ID-Weg. Die
-# Reihenfolge der verschachtelten Signaturen — eingebettete CLI, Sparkles
-# Helfer, dann das Bundle — steht damit nur an einer Stelle und kann zwischen
-# lokalem Build und Release nicht auseinanderlaufen.
-"$script_directory/sign_bundle.sh" "${sign_arguments[@]}"
+"$script_directory/sign_bundle.sh" "$bundle_path" -
 
 # Sichtbare, gitignorierte Artefakte im Repo-Root erleichtern lokale Prüfungen.
 /bin/rm -rf -- "$root_app" "$root_cli"
 ditto "$bundle_path" "$root_app"
-ditto "$binary_directory/poormans-text" "$root_cli"
+ditto "$bundled_cli" "$root_cli"
 chmod 755 "$root_cli"
 
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$root_app/Contents/Info.plist")"

@@ -46,21 +46,12 @@ enum RTFDInputPreparation {
 
         let bytes = [UInt8](source)
         func failure(_ reason: String) -> ConversionError { .invalidRichText(package, reason: reason) }
-        let attachments: [RTFDAttachmentGroups.Attachment]
-        do {
-            attachments = try RTFDAttachmentGroups.scan(bytes, rejectInlineObjects: false, failure: failure)
-        } catch ConversionError.invalidRichText {
-            try ConversionExecution.check()
-            return
-        }
+        let attachments = try RTFDAttachmentGroups.scan(bytes, rejectInlineObjects: false, failure: failure)
         for attachment in attachments {
             try ConversionExecution.check()
-            // Manche Cocoa-Namen verwenden Unicode-Steuerwörter außerhalb des Byte-Decoders.
-            guard
-                let names = try? RTFDAttachmentGroups.decodeNames(
-                    Array(bytes[attachment.name]), codepage: attachment.codepage, requiresStaticImage: false,
-                    failure: failure)
-            else { continue }
+            let names = try RTFDAttachmentGroups.decodeNames(
+                Array(bytes[attachment.name]), codepage: attachment.codepage, requiresStaticImage: false,
+                failure: failure)
             let localNames = names.filter(RTFDAttachmentGroups.isLocalFilename)
             guard let name = localNames.first else {
                 throw failure("RTFD attachment must name one local package file")

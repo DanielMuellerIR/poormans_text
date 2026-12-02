@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import time
 
+from conversion_manifest import verify_output_manifest
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("cli", type=Path)
 parser.add_argument("--pandoc", required=True, type=Path)
@@ -90,11 +92,7 @@ with tempfile.TemporaryDirectory(prefix="pmt-linux-product-") as temporary:
         )
         response = json.loads(result.stdout)
         assert response["ok"]
-        for entry in response["outputFiles"]:
-            assert (
-                hashlib.sha256((output / name / entry["path"]).read_bytes()).hexdigest()
-                == entry["sha256"]
-            )
+        verify_output_manifest(output / name, response)
         if name in csv_names:
             assert response["sourceIdentity"]["name"] == name, (
                 name,

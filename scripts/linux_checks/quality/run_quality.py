@@ -21,6 +21,7 @@ parser.add_argument(
 args = parser.parse_args()
 if args.pandoc is None:
     parser.error("Pandoc is required; pass --pandoc PATH")
+args.cli = args.cli.resolve()
 actual_hash = hashlib.sha256(args.cli.read_bytes()).hexdigest()
 if actual_hash != args.expected_cli_sha256:
     parser.error("CLI identity mismatch; select the reviewed artifact explicitly")

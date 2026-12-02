@@ -66,6 +66,8 @@ Parität, strukturelle Gleichwertigkeit oder allgemeine OCR-Güte daraus ableite
 
 ## Primärquellen und Rechte
 
-Siehe [ATTRIBUTION.md](ATTRIBUTION.md). Original-PDFs gehören nicht in das Repository.
-Die kleinen Originalannotationrecords, Manifest und neutralen Belege genügen dort;
-PDFs können bei Bedarf ausdrücklich neu heruntergeladen und verifiziert werden.
+Die drei Original-PDFs sind unter [inputs/](inputs/) versioniert und stehen dem
+Qualitätslauf direkt nach dem Checkout zur Verfügung. Herkunft und Lizenz sind in
+[ATTRIBUTION.md](ATTRIBUTION.md) dokumentiert. Zur Wiederherstellung können die
+PDFs von den revisionsfesten URLs in [manifest.json](manifest.json) geladen werden.
+Vor dem Ablegen in `inputs/` Größe und SHA-256 mit dem Manifest vergleichen.

@@ -208,10 +208,6 @@ enum XLSXWorkbookParser {
         return result
     }
 
-    static func looksLikeXLSX(packageAt url: URL) throws -> Bool {
-        try spreadsheetKind(packageAt: url) != nil
-    }
-
     /// Welche OOXML-Tabellenart das Paket laut `[Content_Types].xml` ist;
     /// `nil`, wenn es keine ist. Makrofähige Mappen und Vorlagen teilen den
     /// Aufbau von XLSX, nur ihr Hauptinhaltstyp unterscheidet sie — wie bei

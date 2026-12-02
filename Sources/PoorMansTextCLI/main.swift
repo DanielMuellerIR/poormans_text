@@ -67,10 +67,7 @@ do {
     if let selection = parsedArguments.sourcePreview {
         let arguments = parsedArguments
         guard arguments.json, arguments.inputURLs.count == 1, arguments.outputURL == nil,
-            arguments.profileExplicit.isEmpty, arguments.profileName == nil, arguments.saveProfileName == nil,
-            arguments.importProfileURL == nil, arguments.exportProfileURL == nil, !arguments.listProfiles,
-            arguments.profileDirectory == nil, arguments.profileSource == nil, !arguments.allowLocalProfile,
-            !arguments.clearProfileSelection,
+            arguments.profileExplicit.isEmpty, !arguments.usesProfiles,
             arguments.epubChapters == nil, arguments.presentationSelection == nil,
             !arguments.listFormats, !arguments.listSheets, !arguments.listSlides, !arguments.listChapters,
             !arguments.setsSpreadsheetSelection, !arguments.setsSpreadsheetRendering,

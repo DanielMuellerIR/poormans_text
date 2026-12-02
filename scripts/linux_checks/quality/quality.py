@@ -3,6 +3,10 @@
 
 import argparse, collections, hashlib, html, json, os, re, runpy, shutil, subprocess, tempfile, zipfile
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conversion_manifest import verify_output_manifest
 
 p = argparse.ArgumentParser()
 p.add_argument("--repo", type=Path, required=True)
@@ -271,10 +275,7 @@ with tempfile.TemporaryDirectory(prefix="pmt-quality-fixtures-") as tmp:
             positions = [md.index(x) for x in ordered]
             assert positions == sorted(positions), "order changed"
             assert snapshot(source) == before, "source changed"
-            for e in j["outputFiles"]:
-                assert sha((dest / e["path"]).read_bytes()) == e["sha256"], (
-                    "manifest mismatch"
-                )
+            verify_output_manifest(dest, j)
             if asset is not None:
                 assert any(
                     x.read_bytes() == asset

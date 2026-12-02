@@ -2,12 +2,16 @@
 """Prüft vier lokale Paketformate, verschobene Laufzeit und Publikationsfehler."""
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 import stat
 import subprocess
 import tempfile
+
+from conversion_manifest import verify_output_manifest
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--packages", required=True, type=Path)
@@ -21,10 +25,21 @@ parser.add_argument(
 args = parser.parse_args()
 packages = args.packages.resolve()
 packager = args.packager.resolve()
-files = sorted(
-    p for p in packages.iterdir() if not p.name.endswith((".sha256", ".sig"))
+suffixes = {
+    "arch": ".pkg.tar.zst",
+    "tar": ".tar.zst",
+    "deb": ".deb",
+    "zip": ".zip",
+}
+files = {
+    path: next((kind for kind, suffix in suffixes.items() if path.name.endswith(suffix)), None)
+    for path in sorted(packages.iterdir())
+    if not path.name.endswith((".sha256", ".sig"))
+}
+assert Counter(files.values()) == Counter(suffixes.keys()), (
+    "expected exactly one DEB, Arch, TAR and ZIP package",
+    files,
 )
-assert len(files) == 4
 records = {}
 
 
@@ -32,8 +47,27 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verify_arch_metadata(package, metadata):
+    version_match = re.fullmatch(
+        r"poormans-text-([0-9]+(?:\.[0-9]+)+)-1-x86_64\.pkg\.tar\.zst", package.name
+    )
+    assert version_match, ("unexpected Arch package filename", package.name)
+    assert metadata.is_file() and not metadata.is_symlink(), ("missing Arch metadata", package.name)
+    version = version_match[1]
+    entries = [line.partition(" = ") for line in metadata.read_text().splitlines()]
+    for key, expected in {
+        "pkgname": "poormans-text",
+        "pkgbase": "poormans-text",
+        "pkgver": f"{version}-1",
+        "arch": "x86_64",
+    }.items():
+        actual = [value for field, sep, value in entries if field == key and sep]
+        assert actual == [expected], ("unexpected Arch metadata", package.name, key, actual)
+    return version
+
+
 before = {p.name: digest(p) for p in packages.iterdir()}
-for package in files:
+for package, kind in files.items():
     expected = package.with_name(package.name + ".sha256").read_text().split()[0]
     assert digest(package) == expected
     assert stat.S_IMODE(package.stat().st_mode) == 0o644
@@ -41,11 +75,11 @@ for package in files:
         root = Path(temporary)
         destination = root / "Paket ü"
         destination.mkdir()
-        if package.suffix == ".deb":
+        if kind == "deb":
             subprocess.run(
                 ["dpkg-deb", "--extract", str(package), str(destination)], check=True
             )
-        elif package.suffix == ".zip":
+        elif kind == "zip":
             subprocess.run(
                 ["unzip", "-q", str(package), "-d", str(destination)], check=True
             )
@@ -62,6 +96,12 @@ for package in files:
                 ],
                 check=True,
             )
+        metadata = destination / ".PKGINFO"
+        arch_version = None
+        if kind == "arch":
+            arch_version = verify_arch_metadata(package, metadata)
+        else:
+            assert not metadata.exists() and not metadata.is_symlink(), package.name
         for directory in ["usr", "usr/bin", "usr/lib", "usr/share", "usr/share/doc"]:
             assert stat.S_IMODE((destination / directory).stat().st_mode) == 0o755
         packaged_runtime = destination / "usr/lib/poormans-text"
@@ -76,6 +116,8 @@ for package in files:
         version = subprocess.check_output(
             [str(launcher), "--version"], text=True
         ).strip()
+        if arch_version is not None:
+            assert version == f"Poor Man's Text {arch_version}", (package.name, version)
         source = root / "Quelle ä.csv"
         source.write_text("Name,Value\nÄpfel,12\nBirnen,7\n")
         original = digest(source)
@@ -90,8 +132,7 @@ for package in files:
         result = json.loads(p.stdout)
         text = Path(result["markdownFile"]).read_text()
         assert "Äpfel" in text and "Birnen" in text and digest(source) == original
-        for entry in result["outputFiles"]:
-            assert digest(output / entry["path"]) == entry["sha256"]
+        verify_output_manifest(output, result)
         records[package.name] = {
             "sha256": expected,
             "version": version,

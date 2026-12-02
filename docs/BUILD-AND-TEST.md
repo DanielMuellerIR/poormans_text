@@ -34,11 +34,16 @@ App nicht, weil dyld Sparkle zur Laufzeit nur dort findet. Sparkles XPC-Dienste
 werden entfernt: Poor Man's Text ist nicht sandboxed und braucht sie nicht.
 Signiert wird über `scripts/sign_bundle.sh` — beim lokalen Build ad-hoc, beim
 Release mit Developer ID, in beiden Fällen von innen nach außen (eingebettete
-CLI, `Autoupdate`, `Updater.app`, Framework, zuletzt die App). Die Debug-Symbole
-entfernt nur der Release-Weg, und zwar über die ausdrückliche Option
-`--strip-debug-symbols`; `./build.sh debug` behält sie, sonst wäre der Build
-weder auf Quellzeilen zu debuggen noch ein lokaler Absturz lesbar. Der
-Veröffentlichungsweg des Update-Feeds steht in
+CLI, `Autoupdate`, `Updater.app`, Framework, zuletzt die App). Vor der
+Signatur entfernt der Release-Build Debug- und lokale Symbole aus App und CLI.
+Die passenden dSYMs liegen privat als `*.dSYM.tar.xz` unter
+`release-symbols/<Version>/<UUIDs>/`, getrennt von App, Paket und Swift-Build-Cache.
+Der Verzeichnisname neuer Universal-Archive enthält beide Slice-UUIDs, mit `+`
+verbunden. Ältere Archive stehen unter ihrer ersten Slice-UUID.
+Der Build prüft beim Anlegen und Wiederverwenden SHA-256 und alle Architektur-UUIDs.
+Für die Absturzdiagnose das passende Archiv mit `tar -xJf <Archiv> -C <Zielordner>`
+entpacken. `./build.sh debug` behält alle Symbole.
+Den Veröffentlichungsweg des Update-Feeds steht in
 [SPARKLE-RELEASE.md](SPARKLE-RELEASE.md).
 
 ## Architekturprüfungen ohne Rosetta-Nutzung des Produkts

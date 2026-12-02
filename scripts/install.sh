@@ -47,9 +47,7 @@ root_cli="$project_root/poormans-text"
 [ -d "$app" ] || { echo "Build-Ergebnis fehlt: $app" >&2; exit 70; }
 
 echo "Signiere App und CLI mit Developer ID und Hardened Runtime …"
-# Dieser Weg baut immer release (siehe build_app.sh-Aufruf oben) und liefert
-# aus; die Debug-Map darf deshalb nicht im Bundle bleiben.
-"$script_directory/sign_bundle.sh" "$app" "$sign_identity" --strip-debug-symbols
+"$script_directory/sign_bundle.sh" "$app" "$sign_identity"
 
 remove_exact_path() {
     /bin/rm -rf -- "$1"
@@ -72,12 +70,15 @@ if [ "$notarize" -eq 0 ]; then
 fi
 
 temporary_directory="$(mktemp -d "$project_root/.build/poormans-notary.XXXXXX")"
+rename_directory=""
+privileged_rename_directory=""
 published_checksum=0
 published_dmg=0
 cleanup() {
     local original_status=$?
     local installation_cleanup_status=0
     local artifact_cleanup_status=0
+    local helper_cleanup_status=0
     if declare -F cleanup_installation >/dev/null; then
         cleanup_installation || installation_cleanup_status=$?
     fi
@@ -92,13 +93,26 @@ cleanup() {
             poormans_text_discard_tracked_release_artifacts || artifact_cleanup_status=$?
         fi
     fi
+    if [ -n "$privileged_rename_directory" ]; then
+        if ! /usr/bin/sudo /bin/rm -rf -- "$privileged_rename_directory"; then
+            echo "Der geschützte Installationshelfer konnte nicht entfernt werden: $privileged_rename_directory" >&2
+            helper_cleanup_status=74
+        fi
+    fi
+    if [ -n "$rename_directory" ]; then
+        /bin/rm -rf -- "$rename_directory"
+    fi
     /bin/rm -rf -- "$temporary_directory"
-    if [ "$installation_cleanup_status" -ne 0 ] || [ "$artifact_cleanup_status" -ne 0 ]; then
+    if [ "$installation_cleanup_status" -ne 0 ] || [ "$artifact_cleanup_status" -ne 0 ] \
+       || [ "$helper_cleanup_status" -ne 0 ]; then
         trap - EXIT
         if [ "$installation_cleanup_status" -ne 0 ]; then
             exit "$installation_cleanup_status"
         fi
-        exit "$artifact_cleanup_status"
+        if [ "$artifact_cleanup_status" -ne 0 ]; then
+            exit "$artifact_cleanup_status"
+        fi
+        exit "$helper_cleanup_status"
     fi
     return "$original_status"
 }
@@ -106,8 +120,10 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-rename_path="$temporary_directory/rename-path"
+rename_directory="$(/usr/bin/mktemp -d /private/var/tmp/poormans-rename.XXXXXX)"
+rename_path="$rename_directory/rename-path"
 /usr/bin/cc -std=c11 -Wall -Wextra -o "$rename_path" "$script_directory/rename_path.c"
+rename_digest="$(/usr/bin/shasum -a 256 < "$rename_path")"
 
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
 dmg="$project_root/Poor-Mans-Text-$version.dmg"
@@ -294,15 +310,26 @@ fi
 if [ ! -d "$cli_directory" ] && [ ! -w "$(dirname "$cli_directory")" ]; then
     needs_admin=1
 fi
+install_rename_path="$rename_path"
 if [ "$needs_admin" -eq 1 ]; then
-    if sudo -n true 2>/dev/null; then
+    if /usr/bin/sudo -n /usr/bin/true 2>/dev/null; then
         : # Ein vorhandener sudo-Zeitstempel erlaubt auch einen headless Lauf.
     elif [ ! -t 0 ]; then
         echo "Installation benötigt Administratorrechte und muss in einem Terminal laufen." >&2
         exit 77
     else
-        sudo -v
+        /usr/bin/sudo -v
     fi
+    # Nur die geprüfte Kopie im privaten Root-Verzeichnis wird mit sudo ausgeführt.
+    privileged_rename_directory="$(/usr/bin/sudo /usr/bin/mktemp -d /private/var/tmp/poormans-root-rename.XXXXXX)"
+    install_rename_path="$privileged_rename_directory/rename-path"
+    /usr/bin/sudo /usr/bin/tee "$install_rename_path" < "$rename_path" >/dev/null
+    privileged_rename_digest="$(/usr/bin/sudo /usr/bin/shasum -a 256 "$install_rename_path")"
+    if [ "${rename_digest%% *}" != "${privileged_rename_digest%% *}" ]; then
+        echo "Der Installationshelfer hat die Integritätsprüfung nicht bestanden." >&2
+        exit 65
+    fi
+    /usr/bin/sudo /bin/chmod 700 "$install_rename_path"
 fi
 
 if pgrep -x PoorMansTextApp >/dev/null 2>&1; then
@@ -323,11 +350,11 @@ new_cli_identity=""
 cli_state="untouched"
 
 move_install_path() {
-    run_install_command "$rename_path" move "$1" "$2"
+    run_install_command "$install_rename_path" move "$1" "$2"
 }
 
 swap_install_paths() {
-    run_install_command "$rename_path" swap "$1" "$2"
+    run_install_command "$install_rename_path" swap "$1" "$2"
 }
 
 remove_install_path() {
@@ -336,7 +363,7 @@ remove_install_path() {
 
 run_install_command() {
     if [ "$needs_admin" -eq 1 ]; then
-        sudo "$@"
+        /usr/bin/sudo "$@"
     else
         "$@"
     fi

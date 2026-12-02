@@ -83,12 +83,16 @@ final class RichTextConverterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: imageURL), image)
     }
 
-    func testRTFDRejectsRemoteAndMissingAttachmentsBeforePublishing() throws {
+    func testRTFDRejectsInvalidAttachmentsBeforePublishing() throws {
         try requirePandoc()
         let fileManager = FileManager.default
         for (reference, controls, reason) in [
             ("https://example.invalid/image.png", #"\width16 \height12"#, "local package file"),
             ("missing.png", #"\appleextra1 \width16 \height12"#, "attachment is missing"),
+            (#"image\'QZ.png"#, "", "invalid byte escape"),
+            (String(repeating: "x", count: 4097) + ".png", "", "name exceeds its limit"),
+            (#"image\u233?.png"#, "", "unsupported RTFD attachment-name control"),
+            ("{nested.png}", "", "nested RTFD attachment names are unsupported"),
         ] {
             let package = temporaryDirectory.appendingPathComponent("Attachment.rtfd", isDirectory: true)
             try fileManager.createDirectory(at: package, withIntermediateDirectories: false)

@@ -12,3 +12,6 @@
 
 # Python-Prüfwerkzeuge erzeugen lokalen Bytecode.
 __pycache__/
+
+# Private dSYMs veröffentlichter macOS-Executables.
+/release-symbols/

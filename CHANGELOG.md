@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.41.27 — Release candidate
+
+- Reduce the size of the macOS app and CLI while retaining private symbols for crash diagnosis.
+
 ## 0.41.26 — 2026-11-21
 
 - Preserve DOCX text, comments, tracked changes and embedded images on Linux when documents use standard XML namespaces.

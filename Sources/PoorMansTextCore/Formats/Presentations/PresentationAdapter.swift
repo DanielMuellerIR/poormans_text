@@ -958,17 +958,6 @@ final class PresentationImport {
         }
         return count
     }
-    private func odfText(_ node: ImportXML) throws -> String {
-        let previous = diagnostics.context
-        diagnostics.context = (previous ?? ConversionLocation()).merging(
-            ConversionLocation(paragraph: paragraphPositions[ObjectIdentifier(node)]))
-        defer { diagnostics.context = previous }
-        var output = ImportTextBuilder(
-            maximumBytes: min(16 * 1_024 * 1_024, 128 * 1_024 * 1_024 - expandedTextBytes))
-        try appendODFText(node, to: &output)
-        expandedTextBytes += output.bytes
-        return output.value
-    }
     private func indexParagraphs(in root: ImportXML, namespace: String) {
         paragraphPositions = [:]
         var count = 0
@@ -982,32 +971,5 @@ final class PresentationImport {
             for child in node.children { visit(child, paragraph: paragraph) }
         }
         visit(root, paragraph: nil)
-    }
-    private func appendODFText(_ node: ImportXML, to output: inout ImportTextBuilder) throws {
-        try ConversionExecution.check()
-        if node.namespace == Self.text {
-            if node.name == "s" {
-                let count = try repeatCount(node.attribute("c", namespace: Self.text), maximum: 4_096)
-                guard count <= output.maximumBytes - output.bytes else {
-                    throw ImportFailure("expanded presentation text exceeds its output budget")
-                }
-                try output.append(String(repeating: " ", count: count))
-                return
-            }
-            if node.name == "tab" {
-                try output.append("\t")
-                return
-            }
-            if node.name == "line-break" {
-                try output.append("\n")
-                return
-            }
-        }
-        for content in node.content {
-            switch content {
-            case .text(let text): try output.append(text)
-            case .element(let child): try appendODFText(child, to: &output)
-            }
-        }
     }
 }

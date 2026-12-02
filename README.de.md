@@ -145,7 +145,7 @@ swift test
 
 [macOS-Build und Tests](docs/BUILD-AND-TEST.md) · [Linux-Build und Paketierung](docs/LINUX-BUILD.md) · [Architektur](docs/ARCHITECTURE.md)
 
-Quellversion **0.41.27**. [Versionshinweise](docs/releases/0.41.27.md) · [Änderungsprotokoll](CHANGELOG.md)
+Quellversion **0.41.28**. [Versionshinweise](docs/releases/0.41.28.md) · [Änderungsprotokoll](CHANGELOG.md)
 
 ## Lizenz
 

@@ -6,7 +6,9 @@ from pathlib import Path
 
 def verify_output_manifest(output, response):
     report = output / "conversion-report.json"
-    assert Path(response["reportFile"]).resolve() == report.resolve(), "unexpected report path"
+    assert Path(response["reportFile"]).resolve() == report.resolve(), (
+        "unexpected report path"
+    )
     assert report.is_file() and not report.is_symlink(), "missing conversion report"
     inventory = {}
     for path in output.rglob("*"):
@@ -29,5 +31,6 @@ def verify_output_manifest(output, response):
         content = inventory[entry["path"]].read_bytes()
         assert len(content) == entry["byteCount"], ("wrong byte count", entry["path"])
         assert hashlib.sha256(content).hexdigest() == entry["sha256"], (
-            "wrong output hash", entry["path"]
+            "wrong output hash",
+            entry["path"],
         )

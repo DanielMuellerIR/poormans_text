@@ -32,7 +32,9 @@ suffixes = {
     "zip": ".zip",
 }
 files = {
-    path: next((kind for kind, suffix in suffixes.items() if path.name.endswith(suffix)), None)
+    path: next(
+        (kind for kind, suffix in suffixes.items() if path.name.endswith(suffix)), None
+    )
     for path in sorted(packages.iterdir())
     if not path.name.endswith((".sha256", ".sig"))
 }
@@ -52,7 +54,10 @@ def verify_arch_metadata(package, metadata):
         r"poormans-text-([0-9]+(?:\.[0-9]+)+)-1-x86_64\.pkg\.tar\.zst", package.name
     )
     assert version_match, ("unexpected Arch package filename", package.name)
-    assert metadata.is_file() and not metadata.is_symlink(), ("missing Arch metadata", package.name)
+    assert metadata.is_file() and not metadata.is_symlink(), (
+        "missing Arch metadata",
+        package.name,
+    )
     version = version_match[1]
     entries = [line.partition(" = ") for line in metadata.read_text().splitlines()]
     for key, expected in {
@@ -62,7 +67,12 @@ def verify_arch_metadata(package, metadata):
         "arch": "x86_64",
     }.items():
         actual = [value for field, sep, value in entries if field == key and sep]
-        assert actual == [expected], ("unexpected Arch metadata", package.name, key, actual)
+        assert actual == [expected], (
+            "unexpected Arch metadata",
+            package.name,
+            key,
+            actual,
+        )
     return version
 
 

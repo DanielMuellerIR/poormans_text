@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.41.28 — Release candidate
+
+- Carry forward the macOS binary size reduction and private crash symbols from 0.41.27.
+- Make the Linux package verification scripts pass the pinned CI formatter.
+
 ## 0.41.27 — Release candidate
 
 - Reduce the size of the macOS app and CLI while retaining private symbols for crash diagnosis.

@@ -81,30 +81,6 @@ impl State {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn output_open_is_cancelled_when_replaced_invalidation_or_close_occurs() {
-        let mut state = State::default();
-        let old_open = state.begin_output_open().unwrap();
-        let current = state.begin_output_open().unwrap();
-        assert!(old_open.load(Ordering::Acquire));
-        assert!(!current.load(Ordering::Acquire));
-
-        state.advance_generation();
-        assert!(current.load(Ordering::Acquire));
-        assert!(state.output_open.is_none());
-
-        let closing = state.begin_output_open().unwrap();
-        state.closing = true;
-        state.cancel_output_open();
-        assert!(closing.load(Ordering::Acquire));
-        assert!(state.begin_output_open().is_none());
-    }
-}
-
 fn main() -> glib::ExitCode {
     let application = gtk::Application::builder()
         .application_id("org.poormanstext.Linux")
@@ -183,4 +159,28 @@ fn cli_path() -> PathBuf {
         .ok()
         .map(|p| p.with_file_name("poormans-text"))
         .unwrap_or_else(|| PathBuf::from("/nonexistent/poormans-text"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_open_is_cancelled_when_replaced_invalidation_or_close_occurs() {
+        let mut state = State::default();
+        let old_open = state.begin_output_open().unwrap();
+        let current = state.begin_output_open().unwrap();
+        assert!(old_open.load(Ordering::Acquire));
+        assert!(!current.load(Ordering::Acquire));
+
+        state.advance_generation();
+        assert!(current.load(Ordering::Acquire));
+        assert!(state.output_open.is_none());
+
+        let closing = state.begin_output_open().unwrap();
+        state.closing = true;
+        state.cancel_output_open();
+        assert!(closing.load(Ordering::Acquire));
+        assert!(state.begin_output_open().is_none());
+    }
 }

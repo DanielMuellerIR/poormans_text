@@ -13,13 +13,13 @@ Kommandozeilenprogramm `poormans-text` für macOS, Windows und Linux.
 ## Download und Installation
 
 Auf der [Release-Seite](../../releases) findest du die verfügbaren Downloads.
-Ab 0.41.29 gibt es neben dem notarisierten Universal-DMG für macOS ab Version 13
+Ab 0.41.30 gibt es neben dem notarisierten Universal-DMG für macOS ab Version 13
 und den Linux-Paketen für x86-64 auch Pakete für Windows 11. Lade die gewünschte
 Datei und die zugehörige `.sha256`-Datei herunter. Passe die Versionsnummer in
 den Beispielen an deinen Download an.
 
 **macOS.** Prüfe den Download mit
-`shasum -a 256 -c Poor-Mans-Text-0.41.29.dmg.sha256`. Öffne das DMG und ziehe die
+`shasum -a 256 -c Poor-Mans-Text-0.41.30.dmg.sha256`. Öffne das DMG und ziehe die
 App in den Programme-Ordner. Die App kann das mitgelieferte Kommandozeilenprogramm
 in einem Verzeichnis auf `PATH` verlinken. Pandoc gibt es als
 [offizielles Installationspaket](https://pandoc.org/installing.html) und über
@@ -40,8 +40,8 @@ das Setup, prüft es anhand der signierten Updateinformationen und startet nach
 der Installation neu. Portable Kopien aktualisierst du von Hand.
 
 **Linux.** Prüfe den Download mit `sha256sum -c`. Installiere das DEB mit
-`sudo apt install ./poormans-text_0.41.29-1_amd64.deb` oder das Arch-Paket mit
-`sudo pacman -U ./poormans-text-0.41.29-1-x86_64.pkg.tar.zst`. Im entpackten
+`sudo apt install ./poormans-text_0.41.30-1_amd64.deb` oder das Arch-Paket mit
+`sudo pacman -U ./poormans-text-0.41.30-1-x86_64.pkg.tar.zst`. Im entpackten
 portablen Archiv startet `usr/bin/poormans-text-app` die GTK-App und
 `usr/bin/poormans-text` die CLI. [Linux-Abhängigkeiten und Installation](docs/LINUX-BUILD.md)
 
@@ -171,7 +171,7 @@ swift test
 
 [macOS-Build und Tests](docs/BUILD-AND-TEST.md) · [Linux-Build und Paketierung](docs/LINUX-BUILD.md) · [Architektur](docs/ARCHITECTURE.md)
 
-Quellversion **0.41.29**. [Versionshinweise](docs/releases/0.41.29.md) · [Änderungsprotokoll](CHANGELOG.md)
+Quellversion **0.41.30**. [Versionshinweise](docs/releases/0.41.30.md) · [Änderungsprotokoll](CHANGELOG.md)
 
 ## Lizenz
 

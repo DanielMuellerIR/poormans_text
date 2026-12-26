@@ -6,7 +6,7 @@ Die Abnahme verwendet [diese Befehle](WINDOWS-BUILD.md). „Offen“ bedeutet,
 dass für diese Kombination kein erfolgreicher Lauf belegt ist. Ein erfolgreicher
 Import eines Beispiels belegt weder sämtliche Dateivarianten noch optische Parität.
 
-## Update-Prüfungen für 0.41.29
+## Update-Prüfungen für 0.41.30
 
 Eine installierte x64-Testfassung von 0.41.28 mit dem neuen Update-Menü
 erkennt die deutsche Anzeigesprache. Die englische Einstellung, die
@@ -196,7 +196,7 @@ andere DPI-Stufen aus.
 | Vorschau, Quelltext und Suche | Swift-HTML und WebView2 | Suchtreffer, kein Treffer, Nur-Lesen, Fokus | beide bestanden | WebView2 statt WebKit |
 | Quellenvergleich | Swift-Identität und WPF | ändern, neu prüfen, wiederherstellen und prüfen | beide bestanden | native Dateiwächter |
 | Belegeditor und Stapel | WPF-Editor und Maskenstapel | Raster, Tastatur, Mausrahmen, Maskendatei, JSON-Export, zwei PDF-Dateien im Stapelfenster und verify_receipts | beide bestanden | GUI-Stapel mit einer Maske und zwei Eingaben |
-| Installation und Explorer | Benutzer-Setup, Öffnen mit, Senden an, CLI-Verknüpfung | Test-Setup, Installation, Upgrade, unterbrochene Aktualisierung, erneute Deinstallation | beide bestanden | 0.41.28 nur per lokalem Setup, ab 0.41.29 [signierter Updateabruf](WINDOWS-BUILD.md#windows-updates-veröffentlichen) |
+| Installation und Explorer | Benutzer-Setup, Öffnen mit, Senden an, CLI-Verknüpfung | Test-Setup, Installation, Upgrade, unterbrochene Aktualisierung, erneute Deinstallation | beide bestanden | 0.41.28 nur per lokalem Setup, ab 0.41.30 [signierter Updateabruf](WINDOWS-BUILD.md#windows-updates-veröffentlichen) |
 | Installationsoberfläche | Windows-Setup | Installation und Deinstallation öffnen, vier Optionen umschalten und zurücksetzen, Fokus auf Abbrechen und schließen | beide bestanden | DE/EN mit Systemfarben, Update-Dialog nicht erfasst |
 | Portables ZIP | eigenständige App, CLI, Werkzeuge | entpacken und mit reinem System-PATH starten | beide bestanden | x64-Pandoc auf ARM64 emuliert |
 

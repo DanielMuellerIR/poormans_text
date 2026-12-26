@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.41.30 — 2026-12-26
+
+- Ship the Windows app, signed update checks and localized command-line help from 0.41.29.
+- Move the Linux cancellation tests to the end of the module to satisfy Clippy.
+
 ## 0.41.29 — Release candidate
 
 - Add the Windows 11 desktop app, CLI, per-user setup and portable ZIP for x64 and ARM64, including Pandoc and local OCR.

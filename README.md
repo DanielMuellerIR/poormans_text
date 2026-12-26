@@ -13,13 +13,13 @@ command-line tool on macOS, Windows and Linux.
 ## Download and install
 
 The [release page](../../releases) lists the available downloads. Version
-0.41.29 adds Windows 11 to the Universal DMG for macOS 13 and later and
+0.41.30 adds Windows 11 to the Universal DMG for macOS 13 and later and
 the x86-64 Linux packages. Use the version number of your download in the
 examples below.
 Download the installer or archive and its matching `.sha256` file.
 
 **macOS.** Verify the download with
-`shasum -a 256 -c Poor-Mans-Text-0.41.29.dmg.sha256`. Open the DMG and drag the
+`shasum -a 256 -c Poor-Mans-Text-0.41.30.dmg.sha256`. Open the DMG and drag the
 app to Applications. The app can link its bundled CLI into a directory on
 `PATH`. Pandoc is available from its [official installer](https://pandoc.org/installing.html)
 or through Homebrew. The app offers installation help on startup if Pandoc is
@@ -39,8 +39,8 @@ the installer, verifies it against the signed update information and restarts
 after installation. Update portable copies manually.
 
 **Linux.** Verify the download with `sha256sum -c`. Install the DEB with
-`sudo apt install ./poormans-text_0.41.29-1_amd64.deb`, or install the Arch
-package with `sudo pacman -U ./poormans-text-0.41.29-1-x86_64.pkg.tar.zst`.
+`sudo apt install ./poormans-text_0.41.30-1_amd64.deb`, or install the Arch
+package with `sudo pacman -U ./poormans-text-0.41.30-1-x86_64.pkg.tar.zst`.
 From a portable archive, run `usr/bin/poormans-text-app` for GTK or
 `usr/bin/poormans-text` for the CLI. [Linux dependencies and installation](docs/LINUX-BUILD.md)
 
@@ -166,7 +166,7 @@ swift test
 
 [macOS build and test guide](docs/BUILD-AND-TEST.md) · [Linux build and packaging](docs/LINUX-BUILD.md) · [Architecture](docs/ARCHITECTURE.md)
 
-Source version **0.41.29**. [Release notes](docs/releases/0.41.29.md) · [Changelog](CHANGELOG.md)
+Source version **0.41.30**. [Release notes](docs/releases/0.41.30.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

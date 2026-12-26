@@ -6,6 +6,7 @@ use crate::{
 };
 use gtk::{gio, glib, prelude::*};
 use serde_json::Value;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub(super) struct Results {
@@ -128,7 +129,7 @@ pub(super) fn connect(state: &Shared, view: &View) {
         let state = state.clone();
         let view = view.clone();
         view.files.clone().connect_selected_notify(move |_| {
-            state.borrow_mut().generation += 1;
+            state.borrow_mut().advance_generation();
             let selected = selected_file(&state, &view);
             let previewable = selected.as_ref().is_some_and(|file| file.preview);
             view.open.set_sensitive(selected.is_some());
@@ -198,7 +199,11 @@ pub(super) fn show_files(state: &Shared, view: &View, value: &Value) {
             file.bound_input = Some(source.binding.clone());
         }
     }
-    state.borrow_mut().files = files.clone();
+    {
+        let mut state = state.borrow_mut();
+        state.advance_generation();
+        state.files = files.clone();
+    }
     view.files.set_sensitive(false);
     view.files.set_model(Some(&gtk::StringList::new(&[tr(
         "Noch kein Ergebnis",
@@ -226,25 +231,24 @@ pub(super) fn render_response(view: &View, value: &Value) {
 }
 
 fn open_output(state: &Shared, view: &View, file: OutputFile) {
-    let generation = state.borrow().generation;
+    let Some(cancel) = state.borrow_mut().begin_output_open() else {
+        return;
+    };
+    let read_cancel = cancel.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let result = read_output::read(
-            &file,
-            1024 * 1024 * 1024,
-            false,
-            &std::sync::atomic::AtomicBool::new(false),
-        );
+        let result = read_output::read(&file, 1024 * 1024 * 1024, false, &read_cancel);
         let _ = tx.send((file, result));
     });
     let state = state.clone();
     let view = view.clone();
     glib::timeout_add_local(Duration::from_millis(30), move || {
-        if state.borrow().generation != generation || state.borrow().closing {
+        if cancel.load(Ordering::Acquire) {
             return glib::ControlFlow::Break;
         }
         match rx.try_recv() {
             Ok((file, result)) => {
+                state.borrow_mut().output_open = None;
                 let result = result.and_then(|snapshot| read_output::revalidate(&snapshot));
                 match result {
                     Ok(()) => {
@@ -261,7 +265,10 @@ fn open_output(state: &Shared, view: &View, file: OutputFile) {
                 glib::ControlFlow::Break
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(_) => glib::ControlFlow::Break,
+            Err(_) => {
+                state.borrow_mut().output_open = None;
+                glib::ControlFlow::Break
+            }
         }
     });
 }

@@ -1,7 +1,19 @@
 import Foundation
 import PoorMansTextCore
 
-private let receiptUsage = """
+private let receiptUsage =
+    germanCLI
+    ? """
+    Aufruf: poormans-text extract --mask DATEI [--output-dir ORDNER] [--format json] EINGABE [EINGABE ...]
+
+    Belegfelder mit einer lokalen Maske auslesen. Ohne --output-dir liegen die
+    Ergebnisse neben jeder Eingabe. Die JSON-Zusammenfassung erscheint auf der
+    Standardausgabe, Fortschritt und Fehler auf der Standardfehlerausgabe.
+
+    Rückgabewerte: 0 alle Eingaben erfolgreich, 1 Prüfung nötig oder Eingabefehler,
+    2 ungültiger Aufruf, ungültige Maske oder ungültiger Zielordner, 130 Abbruch.
+    """
+    : """
     Usage: poormans-text extract --mask FILE [--output-dir DIRECTORY] [--format json] INPUT [INPUT ...]
 
     Extract receipt fields using a local mask. Results are saved next to each
@@ -113,7 +125,7 @@ func writeReceiptCLIError(_ error: Error, cancellation: ConversionCancellationTo
     return cancelled ? CLIExitCode.cancelled.rawValue : 2
 }
 
-#if os(Linux)
+#if os(Linux) || os(Windows)
 func runReceiptEditor(_ arguments: ArraySlice<String>, cancellation: ConversionCancellationToken) throws
     -> Int32
 {

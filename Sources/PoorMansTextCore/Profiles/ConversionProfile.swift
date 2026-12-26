@@ -5,7 +5,7 @@ public struct ConversionProfileError: LocalizedError, Sendable {
     public let kind: Kind
     public let reason: String
     public var errorDescription: String? { reason }
-    init(_ reason: String, kind: Kind = .invalid) {
+    package init(_ reason: String, kind: Kind = .invalid) {
         self.kind = kind
         self.reason = reason
     }
@@ -39,13 +39,22 @@ enum ProfileCoding {
         }
     }
     static func path(_ value: String) throws -> URL {
-        guard value.hasPrefix("/"), value.utf8.count <= 4_096,
+        #if os(Windows)
+        let absolute = value.range(of: #"^[a-zA-Z]:[\\/]"#, options: .regularExpression) != nil
+        #else
+        let absolute = value.hasPrefix("/")
+        #endif
+        guard absolute, value.utf8.count <= 4_096,
             !value.unicodeScalars.contains(where: isControl)
         else {
             throw ConversionProfileError(
                 "A local profile path must be an absolute path of at most 4096 bytes.")
         }
-        return URL(fileURLWithPath: value).standardizedFileURL
+        let url = URL(fileURLWithPath: value).standardizedFileURL
+        #if os(Windows)
+        try WindowsFileSystem.validate(url)
+        #endif
+        return url
     }
 }
 

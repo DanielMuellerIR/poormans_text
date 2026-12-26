@@ -1,6 +1,5 @@
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import Foundation
-import Glibc
 
 /// Ersetzt nur RTFD-Bilddestinationen in der privaten Kopie. Der übrige RTF-
 /// Bytestrom bleibt für den bestehenden Unicode-/Listenpfad unverändert.
@@ -13,29 +12,30 @@ struct LinuxRTFDPreparation {
 
     static func prepare(package: URL) throws -> Self {
         func failure(_ reason: String) -> ConversionError { .invalidRichText(package, reason: reason) }
-        let directory = open(package.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard directory >= 0 else { throw failure("the private RTFD package could not be opened") }
-        defer { close(directory) }
         func member(_ name: String) throws -> Data {
-            try VerifiedFile.openMember(
-                named: name, in: directory,
-                sourceURL: package.appendingPathComponent(name),
-                failure: { _ in failure("RTFD member could not be read: \(name)") }
-            ) { source in
-                guard source.isRegularFile, source.info.st_size >= 0,
-                    source.info.st_size <= RichTextLimits.maximumSourceSize
-                else {
-                    throw failure("RTFD member is not a bounded regular file: \(name)")
+            try VerifiedFile.openWithoutFollowing(
+                at: package, failure: { _ in failure("the private RTFD package could not be opened") }
+            ) { parent in
+                try VerifiedFile.openMember(
+                    named: name, in: parent.descriptor,
+                    sourceURL: package.appendingPathComponent(name),
+                    failure: { _ in failure("RTFD member could not be read: \(name)") }
+                ) { source in
+                    guard source.isRegularFile, source.info.st_size >= 0,
+                        source.info.st_size <= RichTextLimits.maximumSourceSize
+                    else {
+                        throw failure("RTFD member is not a bounded regular file: \(name)")
+                    }
+                    var data = Data()
+                    _ = try source.readChunks(
+                        maximumBytes: RichTextLimits.maximumSourceSize,
+                        chunkSize: 262_144, budgetExceeded: { failure("RTFD member exceeds its size limit") }
+                    ) {
+                        data.append(contentsOf: $0)
+                        return true
+                    }
+                    return data
                 }
-                var data = Data()
-                _ = try source.readChunks(
-                    maximumBytes: RichTextLimits.maximumSourceSize,
-                    chunkSize: 262_144, budgetExceeded: { failure("RTFD member exceeds its size limit") }
-                ) {
-                    data.append(contentsOf: $0)
-                    return true
-                }
-                return data
             }
         }
         let source = try member("TXT.rtf")
@@ -125,7 +125,14 @@ struct LinuxRTFDPreparation {
             }
             result += source.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
             let path = MarkdownLinkTargetRewriter.percentEncodedPath(packageName + "/" + images[index].name)
-            result += "<img src=\"\(path)\" alt=\"image\">"
+            #if os(Windows)
+            // Wie textutil den Namen des geprüften Anhangs übernehmen. Auch
+            // Zeichenfolgen wie „&amp;“ müssen als Dateiname erhalten bleiben.
+            let label = HTMLImageSourceResolver.escaped(images[index].name)
+            #else
+            let label = "image"
+            #endif
+            result += "<img src=\"\(path)\" alt=\"\(label)\">"
             cursor = NSMaxRange(match.range)
         }
         guard seen.count == images.count else {

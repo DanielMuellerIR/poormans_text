@@ -30,10 +30,14 @@ enum MailContent {
         guard !attachments.isEmpty else { return [] }
         let directory = output.appendingPathComponent("attachments", isDirectory: true)
         // Nur einen neuen Ordner verwenden. Ein vorhandener Ordner oder Symlink ist kein eigenes Ziel.
+        #if os(Windows)
+        try WindowsFileSystem.createPrivateDirectory(at: directory)
+        #else
         guard mkdir(directory.path, 0o700) == 0 else {
             throw ConversionError.fileSystemFailure(
                 "the mail attachment directory could not be created exclusively")
         }
+        #endif
         var saved = [SavedAttachment]()
         for (index, attachment) in attachments.enumerated() {
             try ConversionExecution.check()

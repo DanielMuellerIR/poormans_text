@@ -1,5 +1,11 @@
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import Foundation
+
+#if os(Windows)
+private typealias EditorReceiptPDF = WindowsReceiptPDF
+#else
+private typealias EditorReceiptPDF = LinuxReceiptPDF
+#endif
 
 struct ReceiptEditorSourceIdentity: Decodable {
     let sha256: String
@@ -49,7 +55,7 @@ public enum ReceiptEditorProtocol {
         let version = ProductInfo.version
         let operation = "receipt-editor"
         var mask: ReceiptMask?
-        var pages: [LinuxReceiptPageGeometry]?
+        var pages: [ReceiptPDFPageGeometry]?
         var words: [Word]?
         var wordsTruncated: Bool?
         var preview: SourcePreview?
@@ -116,7 +122,7 @@ public enum ReceiptEditorProtocol {
             return Response()
         case .inspect:
             let page = request.page ?? 0
-            let loaded = try LinuxReceiptPDF.read(
+            let loaded = try EditorReceiptPDF.read(
                 at: url(request.source), renderPage: page,
                 expectedIdentity: request.sourceIdentity)
             let index = try ReceiptExtractor.Prepared(loaded.document)
@@ -139,13 +145,13 @@ public enum ReceiptEditorProtocol {
             guard let identity = request.sourceIdentity, let page = request.page else {
                 throw ReceiptPDFError("The receipt page preview requires a verified PDF identity and page.")
             }
-            let loaded = try LinuxReceiptPDF.previewPage(
+            let loaded = try EditorReceiptPDF.previewPage(
                 at: url(request.source), page: page, expectedIdentity: identity)
             var response = Response(preview: loaded.preview)
             response.setWords(loaded.words)
             return response
         case .evaluate, .export:
-            let loaded = try LinuxReceiptPDF.read(
+            let loaded = try EditorReceiptPDF.read(
                 at: url(request.source), expectedIdentity: request.sourceIdentity,
                 includeIdentity: true)
             let result = try evaluate(request, index: ReceiptExtractor.Prepared(loaded.document))
@@ -183,10 +189,25 @@ public enum ReceiptEditorProtocol {
     }
 
     private static func url(_ path: String?) throws -> URL {
-        guard let path, path.hasPrefix("/"), !path.contains("\0") else {
+        guard let path, !path.contains("\0") else {
+            throw ReceiptPDFError("The receipt editor requires an absolute local path.")
+        }
+        #if os(Windows)
+        let bytes = Array(path.utf8.prefix(3))
+        guard bytes.count == 3, (65...90).contains(bytes[0]) || (97...122).contains(bytes[0]),
+            bytes[1] == 58, bytes[2] == 47 || bytes[2] == 92
+        else {
+            throw ReceiptPDFError("The receipt editor requires an absolute local path.")
+        }
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        try FileSystemPath.validate(url)
+        return url
+        #else
+        guard path.hasPrefix("/") else {
             throw ReceiptPDFError("The receipt editor requires an absolute local path.")
         }
         return URL(fileURLWithPath: path)
+        #endif
     }
 }
 #endif

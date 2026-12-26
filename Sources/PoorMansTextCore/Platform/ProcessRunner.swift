@@ -34,6 +34,13 @@ package enum ProcessRunner {
             terminationGrace: terminationGrace, maximumCapturedBytes: maximumCapturedBytes,
             readOnlyPaths: readOnlyPaths, writeScope: writeScope
         )
+        #elseif os(Windows)
+        return try WindowsProcessRunner.run(
+            executable: executable, arguments: arguments, currentDirectory: currentDirectory,
+            captureStandardOutput: captureStandardOutput, timeout: timeout, cancellation: cancellation,
+            terminationGrace: terminationGrace, maximumCapturedBytes: maximumCapturedBytes,
+            readOnlyPaths: readOnlyPaths, writeScope: writeScope
+        )
         #else
         let token =
             cancellation.map { ConversionCancellationToken(parent: $0) }

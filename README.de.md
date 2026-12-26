@@ -4,28 +4,44 @@
 
 # Poor Man’s Text
 
-[English](README.md) · [Deutsch](README.de.md)
+**🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
 Wandle Dokumente in Markdown um und lies Felder aus PDF-Rechnungen und
 Lieferscheinen als JSON aus. Poor Man’s Text enthält eine Desktop-App und das
-Kommandozeilenprogramm `poormans-text` für macOS und Linux.
+Kommandozeilenprogramm `poormans-text` für macOS, Windows und Linux.
 
 ## Download und Installation
 
-Die [neueste Veröffentlichung](../../releases/latest) enthält ein notarisiertes
-Universal-DMG für macOS ab Version 13 sowie Linux-Pakete und portable Archive
-für x86-64. Lade die gewünschte Datei und die zugehörige `.sha256`-Datei herunter.
+Auf der [Release-Seite](../../releases) findest du die verfügbaren Downloads.
+Ab 0.41.29 gibt es neben dem notarisierten Universal-DMG für macOS ab Version 13
+und den Linux-Paketen für x86-64 auch Pakete für Windows 11. Lade die gewünschte
+Datei und die zugehörige `.sha256`-Datei herunter. Passe die Versionsnummer in
+den Beispielen an deinen Download an.
 
 **macOS.** Prüfe den Download mit
-`shasum -a 256 -c Poor-Mans-Text-0.41.26.dmg.sha256`. Öffne das DMG und ziehe die
+`shasum -a 256 -c Poor-Mans-Text-0.41.29.dmg.sha256`. Öffne das DMG und ziehe die
 App in den Programme-Ordner. Die App kann das mitgelieferte Kommandozeilenprogramm
 in einem Verzeichnis auf `PATH` verlinken. Pandoc gibt es als
 [offizielles Installationspaket](https://pandoc.org/installing.html) und über
 Homebrew. Falls Pandoc fehlt, bietet die App beim Start Hilfe zur Installation an.
 
+**Windows 11.** Wähle das Setup für x64 (Intel oder AMD) oder ARM64 und
+prüfe den SHA-256-Wert mit `Get-FileHash`. Das Setup installiert die App und
+die CLI für dein Konto. Windows kann einen unbekannten Herausgeber anzeigen,
+da die EXE keine Authenticode-Signatur trägt. Für die portable Nutzung
+entpacke das ZIP vollständig in einen neuen Ordner. Pandoc ist enthalten.
+[Installation und erste Schritte](windows/README.md) · [Build und Tests](docs/WINDOWS-BUILD.md)
+
+Die Windows-App folgt der Anzeigesprache. Bei Deutsch startet sie auf Deutsch,
+sonst auf Englisch. Mit **F10 → Datei → Einstellungen** kannst du die Sprache
+wechseln. Unter **Datei** kannst du auch die tägliche Suche nach Updates auf
+GitHub abschalten oder selbst starten. Nach deiner Bestätigung lädt die App
+das Setup, prüft es anhand der signierten Updateinformationen und startet nach
+der Installation neu. Portable Kopien aktualisierst du von Hand.
+
 **Linux.** Prüfe den Download mit `sha256sum -c`. Installiere das DEB mit
-`sudo apt install ./poormans-text_0.41.26-1_amd64.deb` oder das Arch-Paket mit
-`sudo pacman -U ./poormans-text-0.41.26-1-x86_64.pkg.tar.zst`. Im entpackten
+`sudo apt install ./poormans-text_0.41.29-1_amd64.deb` oder das Arch-Paket mit
+`sudo pacman -U ./poormans-text-0.41.29-1-x86_64.pkg.tar.zst`. Im entpackten
 portablen Archiv startet `usr/bin/poormans-text-app` die GTK-App und
 `usr/bin/poormans-text` die CLI. [Linux-Abhängigkeiten und Installation](docs/LINUX-BUILD.md)
 
@@ -33,6 +49,10 @@ portablen Archiv startet `usr/bin/poormans-text-app` die GTK-App und
 Pandoc liest Formate wie DOCX, ODT, RTF, HTML und EPUB. Tabellen und
 Präsentationen liest der gemeinsame Kern direkt. PDF, Bilder und alte
 Word-Dateien verwenden die im Formatkatalog aufgeführten Plattformwerkzeuge.
+
+Die CLI-Hilfe folgt ebenfalls der Systemsprache. Mit der Umgebungsvariable
+`PMT_LANGUAGE=de` oder `PMT_LANGUAGE=en` kannst du sie gezielt umschalten.
+Technische Diagnosen, Werkzeugmeldungen und Protokollwerte können englisch bleiben.
 
 Die macOS-App prüft über Sparkle einen signierten Update-Feed. Download und
 Installation bestätigst du in der App. [Datenschutz und Update-Einstellungen](PRIVACY.md)
@@ -60,6 +80,12 @@ dem Markdown abgelegt. Ordner werden nach unterstützten Dateien durchsucht.
 Der Stapellauf bildet die Unterordner im Ziel ab. Jedes Ergebnis wird erst
 nach vollständiger Konvertierung veröffentlicht. Originaldateien und vorhandene
 Ergebnisordner bleiben erhalten.
+
+Um nur bestimmte Dateien zu wiederholen, gib die ursprünglichen Eingaben in
+derselben Reihenfolge an und ergänze `--retry-inputs wiederholung.json`.
+Die Datei enthält ein nicht leeres JSON-Array mit absoluten Pfaden aus dem
+Stapel. Die CLI prüft vor der Ausgabe, ob alle genannten Dateien noch zum
+Stapel gehören. Der erste Fund jeder Datei bestimmt den relativen Zielordner.
 
 Textbundle fasst Markdown und Assets in einem Paket zusammen. `--frontmatter`
 übernimmt verfügbare Dokumentmetadaten. `--stdout` gibt das Markdown eines
@@ -145,7 +171,7 @@ swift test
 
 [macOS-Build und Tests](docs/BUILD-AND-TEST.md) · [Linux-Build und Paketierung](docs/LINUX-BUILD.md) · [Architektur](docs/ARCHITECTURE.md)
 
-Quellversion **0.41.28**. [Versionshinweise](docs/releases/0.41.28.md) · [Änderungsprotokoll](CHANGELOG.md)
+Quellversion **0.41.29**. [Versionshinweise](docs/releases/0.41.29.md) · [Änderungsprotokoll](CHANGELOG.md)
 
 ## Lizenz
 

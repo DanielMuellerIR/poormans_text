@@ -45,6 +45,10 @@ Das Skript lädt kein Dockerimage automatisch herunter. SwiftPM-Abhängigkeiten
 werden beim ersten Build aufgelöst; danach kann mit vorhandenem Cache offline
 gebaut werden. Die Konvertierung selbst lädt keine Werkzeuge oder Inhalte nach.
 
+Hinweis zur Linux-Toolchain: Swift 6.4.2 reichte beim Linux-Build `-static-stdlib`
+an Clang weiter und brach dort ab; für CI und Paketbau bleibt deshalb die geprüfte
+Version Swift 6.2.1 festgelegt.
+
 Der Build erzeugt nur lokale Artefakte: den Launcher `poormans-text` im Repo-Root
 und sein Paket unter `.build/linux-runtime`. Darin liegen die echte CLI und der
 Prozessguard nebeneinander. Swift-Laufzeitbibliotheken sowie benötigte XML-/ICU-
@@ -71,6 +75,11 @@ python3 scripts/linux_checks/verify_product.py ./poormans-text --pandoc /pfad/zu
 ```
 
 Der Prüflauf erzeugt seine Dokumente temporär und räumt sie selbst auf.
+
+Sandboxabhängige Bubblewrap-Tests können in einem unprivilegierten
+Linux-Buildcontainer am verweigerten `/proc`-Mount scheitern; das gebaute
+Test-Binary für diese Prüfungen nativ auf einem Linux-Host mit erlaubten
+Namespaces ausführen.
 
 ## GTK-Oberfläche aus dem Quellcode bauen
 
@@ -252,6 +261,11 @@ atomar veröffentlicht. Zielkomponenten mit Symlinks werden derzeit abgewiesen.
 Bei einem ausgetauschten Elternpfad bleibt ein vollständiges Ergebnis zur
 Wiederherstellung erhalten; ein Erfolg für den inzwischen anderen Pfad wird
 nicht gemeldet.
+
+Das isolierte Legacy-DOC-Backend mit LibreOffice benötigt unter Ubuntu 24.04
+zusätzlich eine schreibgeschützte Einbindung von `/etc/libreoffice` im
+Bubblewrap-Dateisystem. Mit genau dieser Einbindung bestehen sowohl die positive
+Makro-Kontrollprobe als auch die im Produktpfad aktive Makrosperre.
 
 Die [Funktionsmatrix](releases/0.41.24-verification.md) dokumentiert die Desktop- und Paketprüfungen.
 

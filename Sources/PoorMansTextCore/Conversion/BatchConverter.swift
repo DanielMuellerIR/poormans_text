@@ -47,7 +47,7 @@ public struct BatchConverter: Sendable {
             throw ConversionError.fileSystemFailure("batch parallelism must be between 1 and 4")
         }
         try cancellation.checkCancellation()
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         var seenSources = Set<String>()
         let sources = (requests.map(\.inputURL) + additionalInputs).filter {
             seenSources.insert(FileSystemPath.key($0.standardizedFileURL.path)).inserted
@@ -171,7 +171,7 @@ enum BatchSourceProtection {
     }
     static func reservationKey(_ url: URL) -> String {
         let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         // Foundation meldet die Volume-Eigenschaft hier nicht zuverlässig. Die
         // tatsächliche atomare Publikation bleibt für Zielkollisionen maßgeblich.
         return FileSystemPath.key(resolved.path)
@@ -199,13 +199,16 @@ private struct BatchOutputPlan: Sendable {
     init(requests: [ConversionRequest], roots: [URL], sources: [URL]) throws {
         self.requests = requests
         self.roots = roots
+        #if os(Windows)
+        for url in sources + roots { try WindowsFileSystem.validate(url) }
+        #endif
         var snapshots: [String: URL] = [:]
         for source in sources {
             snapshots[FileSystemPath.key(source.standardizedFileURL.path)] = source.standardizedFileURL
                 .resolvingSymlinksInPath()
         }
         sourceSnapshots = snapshots
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         var seen = Set<String>()
         self.sources = (sources + Array(snapshots.values)).filter {
             seen.insert(FileSystemPath.key($0.standardizedFileURL.path)).inserted
@@ -225,6 +228,9 @@ private struct BatchOutputPlan: Sendable {
             case .temporary: return nil
             }
         }
+        #if os(Windows)
+        for output in outputs.compactMap({ $0 }) { try WindowsFileSystem.validate(output) }
+        #endif
         resolvedOutputs = outputs.map { $0?.resolvingSymlinksInPath() }
         try BatchSourceProtection.validate(outputs.compactMap { $0 } + roots, sources: sources)
         var reserved = [String]()
@@ -244,6 +250,9 @@ private struct BatchOutputPlan: Sendable {
         try BatchSourceProtection.validate(outputs.compactMap { $0 } + roots, sources: sources)
         for root in roots {
             try cancellation.checkCancellation()
+            #if os(Windows)
+            try WindowsFileSystem.ensureDirectory(at: root, intermediates: false)
+            #else
             var directory: ObjCBool = false
             if FileManager.default.fileExists(atPath: root.path, isDirectory: &directory) {
                 guard directory.boolValue else { throw ConversionError.outputAlreadyExists(root) }
@@ -255,10 +264,11 @@ private struct BatchOutputPlan: Sendable {
                 try BatchSourceProtection.validate([root], sources: sources)
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
             }
+            #endif
         }
     }
     func prepareParent(at index: Int) throws {
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         for source in sources {
             guard let snapshot = sourceSnapshots[FileSystemPath.key(source.standardizedFileURL.path)] else {
                 continue
@@ -279,7 +289,11 @@ private struct BatchOutputPlan: Sendable {
             FileSystemPath.equal(output.resolvingSymlinksInPath(), resolved)
         else { throw ConversionError.fileSystemFailure("the planned batch output location changed") }
         try BatchSourceProtection.validate([output, output.deletingLastPathComponent()], sources: sources)
+        #if os(Windows)
+        try WindowsFileSystem.ensureDirectory(at: output.deletingLastPathComponent(), intermediates: true)
+        #else
         try FileManager.default.createDirectory(
             at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #endif
     }
 }

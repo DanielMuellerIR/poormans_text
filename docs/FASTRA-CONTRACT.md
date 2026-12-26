@@ -1,16 +1,16 @@
 # CLI-Vertrag zwischen Poor Man's Text und Fastra
 
-Der Vertrag gilt für die lokale Swift-CLI unter macOS und Linux.
+Der Vertrag gilt für die lokale Swift-CLI unter macOS, Linux und Windows.
 Konvertierung, Inhaltsübersicht und passiver Quellenblick haben getrennte
 Einstiege. Der Konvertierungserfolg liefert Ergebnisordner, Markdown,
 Assets und bei Bedarf Diagnosen. Quellzuordnung und Quellidentität
 sind optionale Felder, die ein Consumer bei der Übernahme berücksichtigen kann.
 
-Die Linux-Operation `--json --preview-page N -- quelle.pdf` beziehungsweise
+Die unter Linux und Windows verfügbare Operation `--json --preview-page N -- quelle.pdf` beziehungsweise
 `--json --preview-frame N -- bild` liefert PNG-Base64, Hash, Maße, Auswahl und
 Quellidentität. Diese Antwort beschreibt ausschließlich den Rasterausschnitt.
 Auf macOS verwendet die App ihren eigenen Viewer. Ein CLI-Aufruf der
-Linux-Previewfunktion ist dort nicht verfügbar und ergibt Exit 69.
+Rastervorschau ist dort nicht verfügbar und ergibt Exit 69.
 
 Für strukturierte Linux-OCR ist eine lokal freigegebene Modellruntime
 erforderlich. Standard-OCR trägt keine Modellabhängigkeit. Unverfügbare
@@ -219,3 +219,15 @@ diagnose, fehlendes Tool, unbekanntes Zusatzfeld, defektes JSON, fremder absolut
 Pfad, Symlink-Wurzel, Abbruch/Timeout mit Kindprozess, wechselnder Zieltab und
 frisches Öffnen mit Assets nach Prozessende. Konverterausgaben im Consumer-Test
 dürfen gezielt bösartig sein; reale Arbeitsverzeichnisse sind keine Fixtures.
+
+## Ergänzende Desktop-Operationen
+
+Unter Windows liegt `poormans-text.exe` neben `PoorMansText.exe`. Die
+bestehenden Aufrufe für Katalog, Konvertierung und `extract` bleiben erhalten.
+`--json --list-pages -- DATEI` liefert die PDF-Übersicht.
+`--json receipt-editor --request DATEI` benutzt das lokale Belegprotokoll der
+Linux-App. `--json render-preview --request DATEI` und
+`--json verify-source --request DATEI` dienen der passiven Vorschau und der
+erneuten Identitätsprüfung unter Windows und macOS. Der Aufrufer prüft
+Rückgabecode und JSON. Die interne URL eines Vorschaubilds darf ausschließlich
+aus den freigegebenen lokalen Bilddaten beantwortet werden.

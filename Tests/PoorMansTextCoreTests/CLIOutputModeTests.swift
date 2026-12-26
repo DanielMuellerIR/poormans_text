@@ -182,6 +182,9 @@ final class CLIOutputModeTests: XCTestCase {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        var environment = ProcessInfo.processInfo.environment
+        environment["PMT_LANGUAGE"] = "en"
+        process.environment = environment
         process.currentDirectoryURL = currentDirectory
         let standardOutput = Pipe()
         let standardError = Pipe()

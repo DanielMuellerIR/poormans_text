@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 enum RTFDAttachmentGroups {
@@ -210,14 +209,8 @@ enum RTFDAttachmentGroups {
             }
             guard name.count <= 4096 else { throw failure("RTFD attachment name exceeds its limit") }
         }
-        let encoding = CFStringConvertWindowsCodepageToEncoding(codepage)
         let utf8 = String(bytes: name, encoding: .utf8)
-        let declared =
-            encoding == kCFStringEncodingInvalidId
-            ? nil
-            : String(
-                data: Data(name),
-                encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(encoding)))
+        let declared = String.Encoding(codepage: codepage).flatMap { String(bytes: name, encoding: $0) }
         let decoded = [utf8, declared].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !decoded.isEmpty else { throw failure("RTFD attachment name cannot be decoded") }
         return decoded

@@ -23,7 +23,15 @@ use pmt_bridge::JobHandle;
 use serde_json::Value;
 #[cfg(feature = "ui-self-test")]
 use std::ffi::OsString;
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 type Shared = Rc<RefCell<State>>;
 #[derive(Default)]
@@ -35,6 +43,7 @@ struct State {
     cancelled: bool,
     closing: bool,
     files: Vec<OutputFile>,
+    output_open: Option<Arc<AtomicBool>>,
     clipboard_source: Option<Arc<clipboard::Source>>,
     clipboard_read: Option<clipboard::ReadHandle>,
     profile: profiles::Selection,
@@ -48,6 +57,51 @@ struct State {
 impl State {
     fn is_busy(&self) -> bool {
         self.active.is_some() || self.clipboard_read.is_some() || !self.raster_jobs.is_empty()
+    }
+
+    fn advance_generation(&mut self) {
+        self.generation += 1;
+        self.cancel_output_open();
+    }
+
+    fn begin_output_open(&mut self) -> Option<Arc<AtomicBool>> {
+        if self.closing {
+            return None;
+        }
+        self.cancel_output_open();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.output_open = Some(cancel.clone());
+        Some(cancel)
+    }
+
+    fn cancel_output_open(&mut self) {
+        if let Some(cancel) = self.output_open.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_open_is_cancelled_when_replaced_invalidation_or_close_occurs() {
+        let mut state = State::default();
+        let old_open = state.begin_output_open().unwrap();
+        let current = state.begin_output_open().unwrap();
+        assert!(old_open.load(Ordering::Acquire));
+        assert!(!current.load(Ordering::Acquire));
+
+        state.advance_generation();
+        assert!(current.load(Ordering::Acquire));
+        assert!(state.output_open.is_none());
+
+        let closing = state.begin_output_open().unwrap();
+        state.closing = true;
+        state.cancel_output_open();
+        assert!(closing.load(Ordering::Acquire));
+        assert!(state.begin_output_open().is_none());
     }
 }
 

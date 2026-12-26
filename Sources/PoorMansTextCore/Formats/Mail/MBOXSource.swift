@@ -1,7 +1,7 @@
 import Foundation
 #if os(Linux)
 import Glibc
-#else
+#elseif os(macOS)
 import Darwin
 #endif
 
@@ -15,7 +15,12 @@ enum MBOXSource {
                 try validate(source)
                 return try body(source, false)
             }
-            guard source.info.st_mode & S_IFMT == S_IFDIR, url.pathExtension.lowercased() == "mbox" else {
+            #if os(Windows)
+            let directory = source.isDirectory
+            #else
+            let directory = source.info.st_mode & S_IFMT == S_IFDIR
+            #endif
+            guard directory, url.pathExtension.lowercased() == "mbox" else {
                 throw ImportFailure(
                     "the MBOX source must be a regular file or an Apple Mail .mbox export package")
             }

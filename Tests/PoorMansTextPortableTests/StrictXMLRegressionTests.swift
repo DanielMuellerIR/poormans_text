@@ -1,5 +1,5 @@
 import Foundation
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import FoundationXML
 #endif
 import XCTest
@@ -24,7 +24,7 @@ final class StrictXMLRegressionTests: XCTestCase {
         let source = "<!DOCTYPE root [<!ENTITY text 'EXPANDED'>]><root>&text;</root>"
         for encoding in [String.Encoding.utf8, .utf16LittleEndian, .utf16BigEndian, .utf32LittleEndian, .utf32BigEndian] {
             let data = try XCTUnwrap(source.data(using: encoding))
-            #if os(Linux)
+            #if os(Linux) || os(Windows)
             XCTAssertFalse(parseWithRetainedDelegate(data))
             #endif
             XCTAssertThrowsError(try ImportXML.parse(data))
@@ -48,7 +48,7 @@ final class StrictXMLRegressionTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["notes.enex"])
     }
 
-    #if os(Linux)
+    #if os(Linux) || os(Windows)
     func testShiftEncodingsCannotHideAnInternalSubset() throws {
         let shiftedBracket = "<?xml version='1.0' encoding='UTF-7'?><!DOCTYPE root +AFs-<!ENTITY body 'EXPANDED'>+AF0-><root>&body;</root>"
         let shiftedDocument = "<?xml version='1.0' encoding='UTF-7'?>+ADwAIQBEAE8AQwBUAFkAUABFACAAcgBvAG8AdAAgAFsAPAAhAEUATgBUAEkAVABZACAAYgBvAGQAeQAgACcARQBYAFAAQQBOAEQARQBEACcAPgBdAD4APAByAG8AbwB0AD4AJgBiAG8AZAB5ADsAPAAvAHIAbwBvAHQAPg-"
@@ -87,7 +87,7 @@ final class StrictXMLRegressionTests: XCTestCase {
         }
     }
 
-    #if os(Linux)
+    #if os(Linux) || os(Windows)
     func testUnsupportedUTF32LittleEndianHasAnExplicitDiagnostic() throws {
         for (name, encoding) in [("UTF-32LE", String.Encoding.utf32LittleEndian), ("UTF-32", .utf32), ("UTF-32", .utf32BigEndian)] {
             let data = try XCTUnwrap(("<?xml version='1.0' encoding='\(name)'?><root>text</root>").data(using: encoding))

@@ -22,12 +22,6 @@ final class PDFAnnotations {
         let keepsDetails: Bool
         var bound = false
     }
-    private struct Replacement {
-        let entry: Int
-        let range: Range<String.Index>
-        let label: String
-        let target: String
-    }
     private let document: PDFDocument
     private let selectedPages: Set<Int>
     private var diagnostics = BoundedConversionDiagnostics()
@@ -35,7 +29,7 @@ final class PDFAnnotations {
     private var annotationBytes = 0
     private var appendixBytes = 0
     private var geometryCount = 0
-    private var searchBytes = 0
+    private var links = PDFAnnotationLinks()
     let hasAnnotations: Bool
     var warnings: [ConversionWarning] { diagnostics.result }
 
@@ -56,7 +50,7 @@ final class PDFAnnotations {
         }
         let sourceText = page.string ?? ""
         var entries: [Entry] = []
-        var replacements: [Replacement] = []
+        var candidates: [PDFAnnotationLinks.Candidate] = []
         let rawObjects = rawAnnotations(page: page, annotations: annotations)
         if rawObjects == nil {
             warn(
@@ -164,54 +158,25 @@ final class PDFAnnotations {
             }
             let metadata = fields.joined(separator: "\n")
             try account(metadata.utf8.count + contents.utf8.count + labels.reduce(0) { $0 + $1.utf8.count })
-            var entry = Entry(
-                number: number, location: location, type: type, metadata: metadata, contents: contents,
-                target: target, keepsDetails: keepsDetails)
+            entries.append(
+                Entry(
+                    number: number, location: location, type: type, metadata: metadata, contents: contents,
+                    target: target, keepsDetails: keepsDetails))
             if let target, !labels.isEmpty {
-                var proposals: [Replacement] = []
-                for label in labels {
-                    guard let range = try matchedRange(label, source: sourceText, markdown: markdown) else {
-                        proposals = []
-                        break
-                    }
-                    proposals.append(.init(entry: entries.count, range: range, label: label, target: target))
-                }
-                entry.bound = proposals.count == labels.count
-                if entry.bound { replacements += proposals }
-            }
-            entries.append(entry)
-        }
-        // Überlappende Linkrechtecke werden nicht in eine erfundene Priorität
-        // gezwungen. Beide Ziele bleiben als getrennte Anmerkungen erhalten.
-        let ordered = replacements.sorted { $0.range.lowerBound < $1.range.lowerBound }
-        var conflicts = Set<Int>()
-        var active: Replacement?
-        for replacement in ordered {
-            if let previous = active, replacement.range.lowerBound < previous.range.upperBound {
-                conflicts.insert(previous.entry)
-                conflicts.insert(replacement.entry)
-            }
-            if active == nil || replacement.range.upperBound > active!.range.upperBound {
-                active = replacement
+                candidates.append(.init(entry: entries.count - 1, labels: labels, target: target))
             }
         }
-        for index in conflicts { entries[index].bound = false }
+        let linked = try links.bind(candidates, source: sourceText, markdown: markdown)
         var output = ImportTextBuilder(maximumBytes: 128 * 1_024 * 1_024)
+        try output.append(linked.markdown)
         var mappings: [Mapping] = []
-        var cursor = markdown.startIndex
-        for replacement in ordered where entries[replacement.entry].bound {
-            try ConversionExecution.check()
-            try output.append(String(markdown[cursor..<replacement.range.lowerBound]))
-            let text =
-                "[" + MarkdownEscaping.inlineLiteral(replacement.label) + "]("
-                + MarkdownEscaping.linkDestination(replacement.target) + ")"
-            let offset = output.bytes
-            try output.append(text)
+        for mapping in linked.mappings {
+            entries[mapping.entry].bound = true
             mappings.append(
-                .init(location: entries[replacement.entry].location, offset: offset, length: text.utf8.count))
-            cursor = replacement.range.upperBound
+                .init(
+                    location: entries[mapping.entry].location,
+                    offset: mapping.offset, length: mapping.length))
         }
-        try output.append(String(markdown[cursor...]))
         var headingAdded = false
         for entry in entries {
             try ConversionExecution.check()
@@ -407,27 +372,6 @@ final class PDFAnnotations {
         return ignored
     }
 
-    private func matchedRange(_ label: String, source: String, markdown: String) throws -> Range<
-        String.Index
-    >? {
-        var candidates = Set([MarkdownEscaping.inlineLiteral(label), MarkdownEscaping.literalBlock(label)])
-        if label.split(whereSeparator: \.isWhitespace).joined(separator: " ") == label {
-            candidates.insert(MarkdownEscaping.heading(label))
-        }
-        let needed = source.utf8.count + markdown.utf8.count * candidates.count
-        // Nach dem Suchbudget bleibt das Ziel separat erhalten; wiederholte
-        // Fundstellensuche darf nicht quadratisch über große Seiten laufen.
-        guard needed <= 512 * 1_024 * 1_024 - searchBytes else { return nil }
-        searchBytes += needed
-        guard uniqueRange(label, in: source) != nil else { return nil }
-        let ranges = Set(candidates.compactMap { uniqueRange($0, in: markdown) })
-        return ranges.count == 1 ? ranges.first : nil
-    }
-    private func uniqueRange(_ label: String, in text: String) -> Range<String.Index>? {
-        guard !label.isEmpty, let first = text.range(of: label) else { return nil }
-        let next = text.index(after: first.lowerBound)
-        return text.range(of: label, range: next..<text.endIndex) == nil ? first : nil
-    }
     private func linkTarget(_ annotation: PDFAnnotation, location: ConversionLocation, fields: inout [String])
         -> String?
     {

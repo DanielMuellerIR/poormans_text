@@ -267,6 +267,7 @@ impl Bridge {
         let bound_file = self.input.as_ref().map(BoundInput::reader).transpose()?;
         let bound_fd = bound_file.as_ref().map(AsRawFd::as_raw_fd);
         let mut command = Command::new("/usr/bin/bwrap");
+        command.env("PMT_DISPLAY_LANGUAGE", "system");
         command
             .args([
                 "--unshare-pid",

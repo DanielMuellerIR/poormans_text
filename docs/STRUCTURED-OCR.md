@@ -1,5 +1,16 @@
 # Strukturierte lokale OCR
 
+## Windows 11
+
+Die Windows-CLI verwendet für beide Methoden lokales Tesseract. Bei
+`--ocr-method structured` prüft der Swift-Kern Wortpositionen und Lesereihenfolge
+und rekonstruiert Absätze, Listen und Tabellen. Bei widersprüchlichen Positionen
+oder abweichender Textfolge bleibt der erkannte Text mit einer Diagnose erhalten.
+Der PDF-Import gleicht die OCR mit der digitalen Textschicht ab. Die Pakete
+sehen Deutsch und Englisch vor. Ergebnisse können von Apple Vision abweichen.
+
+## macOS
+
 Die OCR-Methode ist in CLI, App und Kurzbefehlen ausdrücklich wählbar. Standard
 bleibt der bisherige `VNRecognizeTextRequest`-Weg. `structured` verwendet ab
 macOS 26 Apples `RecognizeDocumentsRequest` Revision 1 für lokale Bildpixel und

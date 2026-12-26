@@ -1,6 +1,7 @@
-#if os(macOS)
 import Foundation
+#if os(macOS)
 import PDFKit
+#endif
 
 /// Struktur wird nur vom Renderer erzeugt; Quellzeichen bleiben maskiert.
 enum PDFStructuredLayout {
@@ -19,10 +20,24 @@ enum PDFStructuredLayout {
         return weights.max { a, b in a.value == b.value ? a.key < b.key : a.value < b.value }?.key
     }
 
+    #if os(macOS)
     static func render(
         _ lines: [PDFTextLine], page: PDFPage, bodyFont: CGFloat?, headingSizes: [CGFloat], hardHyphens: Bool
     ) -> Page {
-        if lines.count == 1, lines[0].bounds == page.bounds(for: .mediaBox) {
+        render(
+            lines, pageBounds: page.bounds(for: .mediaBox), bodyFont: bodyFont,
+            headingSizes: headingSizes, hardHyphens: hardHyphens
+        ) {
+            PDFTableGeometry.grids(on: page, textHeight: $0)
+        }
+    }
+    #endif
+
+    static func render(
+        _ lines: [PDFTextLine], pageBounds: CGRect, bodyFont: CGFloat?, headingSizes: [CGFloat],
+        hardHyphens: Bool, tableGrids: (CGFloat) -> [PDFTableGeometry.Grid]
+    ) -> Page {
+        if lines.count == 1, lines[0].bounds == pageBounds {
             return Page(
                 markdown: MarkdownEscaping.literalBlock(
                     ExtractedText.normalized(PDFTextLayout.text(lines, hardHyphens: hardHyphens))),
@@ -30,7 +45,7 @@ enum PDFStructuredLayout {
         }
         let heights = lines.filter { !$0.text.contains("\n") }.map(\.bounds.height).filter { $0 > 0 }.sorted()
         let grids =
-            heights.isEmpty ? [] : PDFTableGeometry.grids(on: page, textHeight: heights[heights.count / 2])
+            heights.isEmpty ? [] : tableGrids(heights[heights.count / 2])
         var consumed = Set<Int>()
         var blocks: [(line: PDFTextLine, table: String?)] = []
         for grid in grids {
@@ -89,15 +104,15 @@ enum PDFStructuredLayout {
             PDFTextLine(text: $0.element.line.text, bounds: $0.element.line.bounds, sourceLine: $0.offset)
         }
         let ambiguous = PDFTextLayout.hasAmbiguousColumns(
-            markers, pageBounds: page.bounds(for: .mediaBox), evidence: blocks.map(\.line))
+            markers, pageBounds: pageBounds, evidence: blocks.map(\.line))
         var ordered =
             ambiguous
             ? PDFTextLayout.rowOrdered(markers)
-            : PDFTextLayout.ordered(markers, pageBounds: page.bounds(for: .mediaBox))
+            : PDFTextLayout.ordered(markers, pageBounds: pageBounds)
         if !ambiguous {
             // Eine allein stehende Seitenzahl gehört hinter beide Spalten.
             // Die Randzone entspricht der vorhandenen Kopf-/Fußzeilenoption.
-            let box = page.bounds(for: .mediaBox)
+            let box = pageBounds
             let footers = ordered.filter { marker in
                 let value = marker.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 return !value.isEmpty && value.allSatisfy(\.isNumber)
@@ -142,4 +157,3 @@ enum PDFStructuredLayout {
         return Page(markdown: output.joined(separator: "\n\n"), ambiguous: ambiguous)
     }
 }
-#endif

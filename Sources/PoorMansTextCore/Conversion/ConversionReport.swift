@@ -1,5 +1,5 @@
 import Foundation
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import Crypto
 #else
 import CryptoKit
@@ -12,6 +12,30 @@ public struct ConversionSourceIdentity: Codable, Hashable, Sendable {
     public let unavailableReason: String?
     /// Nur der tatsächlich gelesene Datenstrom eines Verzeichnispakets.
     public private(set) var memberPath: String? = nil
+
+    /// Dieser externe Beleg liefert nur eine Erwartung. Er darf weder die
+    /// zu lesende Quelle wählen noch die abschließende Prüfung ersetzen.
+    package static func readSnapshot(at url: URL) throws -> Self {
+        let invalid = ImportFailure("The expected source identity is missing or invalid.")
+        let bytes = try VerifiedFileStaging.withVerifiedSource(
+            at: url, maximumBytes: 16_384, describedAs: "the source identity", followSourceSymlink: false
+        ) { file, _ in
+            var data = Data()
+            _ = try file.readChunks(maximumBytes: 16_384, chunkSize: 4096, budgetExceeded: { invalid }) {
+                data.append(contentsOf: $0)
+                return true
+            }
+            return data
+        }
+        guard let value = try? JSONDecoder().decode(Self.self, from: bytes),
+            let hash = value.sha256, hash.utf8.count == 64,
+            hash.utf8.allSatisfy({
+                (48...57).contains($0) || (97...102).contains($0)
+            }), let count = value.byteCount, count >= 0, value.unavailableReason == nil,
+            value.memberPath == nil || value.memberPath == "mbox" || value.memberPath == "TXT.rtf"
+        else { throw invalid }
+        return value
+    }
 
     /// Ein Hashvergleich belegt die Byteidentität, keine Inhaltsvollständigkeit.
     public func matchesFile(at url: URL) throws -> Bool {

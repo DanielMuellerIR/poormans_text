@@ -27,6 +27,13 @@ Roadmap-Punkte beim Release ins Changelog überführen und aus der Roadmap entfe
   Abschlussfolge existiert, sonst den Run als Literal behandeln; Fences an ihren
   Listen- oder Blockquote-Container binden, damit spätere echte Links weiter
   verarbeitet werden.
+- Markdown-Normalisierer müssen neben Code-Fences auch eingerückte Codeblöcke
+  (wie Pandoc sie bei Code ohne Sprachangabe ausgibt) samt inneren Leerzeilen
+  relativ zur offenen Liste erkennen, damit Shell-Fortsetzungen und literale
+  Escapes unverändert bleiben.
+- Neue GUI-Bedienelemente möglichst mit verständlichen Tooltips erklären;
+  Fachoptionen wie „YAML frontmatter“ so formulieren, dass auch Einsteiger
+  verstehen, was die Option erzeugt und wozu das Ergebnis dient.
 - Identifier Englisch, nicht offensichtliche Kommentare Deutsch.
 
 ## Verifikation und Distribution
@@ -34,6 +41,13 @@ Roadmap-Punkte beim Release ins Changelog überführen und aus der Roadmap entfe
 - Änderungen am Konverter brauchen Unit-Tests und mindestens ein echtes,
   temporär erzeugtes Dokumentfixture. Inhaltsverlust durch Zählungen oder
   unabhängige Output-Vergleiche ausschließen.
+- Linux-Testdateien mit Case- oder Unicode-NFC/NFD-Namenskollisionen (z. B.
+  `Case.csv`/`case.csv` oder NFC-/NFD-Schreibweisen von `Café.csv`) nicht im
+  Repo einchecken, da sie in macOS-Checkouts zusammenfallen; stattdessen zur
+  Testlaufzeit temporär erzeugen.
+- Unterschiedliche OCR-Erkennungsqualität zwischen macOS und Linux gilt als
+  akzeptierte Plattformgrenze: Abweichungen sachlich dokumentieren, sie
+  blockieren aber ein gemeinsames Release nicht.
 - Universal-Slices mit `lipo -verify_arch` prüfen; normale Laufzeittests auf
   Apple Silicon nativ ausführen. Installierte App, globale CLI und Kopien mit
   der Produkt-Bundle-ID nie für erzwungene Rosetta-Tests verwenden: macOS

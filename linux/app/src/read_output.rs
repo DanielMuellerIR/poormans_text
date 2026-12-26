@@ -253,6 +253,9 @@ pub(crate) fn read(
     capture: bool,
     cancel: &AtomicBool,
 ) -> Result<Snapshot, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("Read cancelled".into());
+    }
     let (root, relative, count, hash) = specification(file)?;
     if count > limit {
         return Err(format!("Result exceeds read limit ({limit} bytes)"));

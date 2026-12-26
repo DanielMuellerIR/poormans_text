@@ -1,5 +1,9 @@
 # Bauen, testen und installieren
 
+Für Windows 11 beschreiben [Build und Abnahme](WINDOWS-BUILD.md) die beiden
+Zielarchitekturen, das portable Paket und das benutzerbezogene Setup.
+Der [Plattformvergleich](WINDOWS-PORT.md) trennt Prüfungen und offene Abweichungen.
+
 Für den Linux-Entwicklungsbuild gelten [Build und Laufzeit](LINUX-BUILD.md).
 Die folgenden Bundle-, Signatur- und Installationsschritte betreffen macOS.
 

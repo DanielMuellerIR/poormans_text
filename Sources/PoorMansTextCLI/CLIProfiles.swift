@@ -13,7 +13,8 @@ func recordProfileOverride(_ option: String, in parsed: inout ParsedArguments) {
         "--pdf-dehyphenate": .pdfDehyphenate, "--no-pdf-dehyphenate": .pdfDehyphenate,
         "--source-map": .sourceMapping, "--no-source-map": .sourceMapping,
         "--report": .conversionReport, "--no-report": .conversionReport,
-        "--notes": .presentationIncludeNotes, "--pandoc": .pandocExecutable,
+        "--notes": .presentationIncludeNotes, "--default-notes": .presentationIncludeNotes,
+        "--pandoc": .pandocExecutable,
         "--pdf-pages": .pdfPages, "--epub-chapters": .epubChapters, "--slides": .presentationSlides,
         "--sheets": .spreadsheetSheets, "--sheet-name": .spreadsheetSheets,
         "--cell-range": .spreadsheetRanges,
@@ -25,7 +26,8 @@ extension ParsedArguments {
     var usesProfiles: Bool {
         profileName != nil || saveProfileName != nil || importProfileURL != nil || exportProfileURL != nil
             || profileDirectory != nil || profileSource != nil || listProfiles || allowLocalProfile
-            || clearProfileSelection
+            || clearProfileSelection || showProfileName != nil || deleteProfileName != nil
+            || expectedProfileURL != nil || replaceProfileURL != nil
     }
     var conversionOptions: ConversionOptions {
         get throws {
@@ -56,7 +58,7 @@ extension ParsedArguments {
         docxChangeMode = options.docxChangeMode
         presentationIncludeNotes = options.presentationIncludeNotes
         presentationSelection = options.presentationSelection
-        if profileExplicit.contains(.presentationIncludeNotes), presentationSelection == nil {
+        if presentationNotesOnly, presentationSelection == nil {
             presentationSelection = .init(includeNotes: presentationIncludeNotes)
         }
         epubChapters = options.epubChapters
@@ -76,6 +78,11 @@ private struct CLIProfileSummary: Encodable {
         scope = profile.scope
     }
 }
+private struct CLIProfileDetails: Encodable {
+    let ok = true
+    let version = ProductInfo.version
+    let profile: ConversionProfile
+}
 private struct CLIProfileResponse: Encodable {
     let ok = true
     let version = ProductInfo.version
@@ -89,14 +96,25 @@ func prepareProfiles(_ arguments: inout ParsedArguments, cancellation: Conversio
     throws -> Bool
 {
     guard arguments.usesProfiles else { return false }
-    guard !arguments.listFormats, !arguments.listSheets, !arguments.listSlides, !arguments.listChapters else {
+    guard !arguments.listFormats, !arguments.listPages, !arguments.listSheets, !arguments.listSlides,
+        !arguments.listChapters
+    else {
         throw CLIArgumentError.invalidConversionOption(
             "Profile operations cannot be combined with format or content overviews.")
     }
     let managementCount = [
         arguments.saveProfileName != nil, arguments.importProfileURL != nil,
         arguments.exportProfileURL != nil, arguments.listProfiles,
+        arguments.showProfileName != nil, arguments.deleteProfileName != nil,
     ].filter { $0 }.count
+    guard arguments.deleteProfileName == nil || arguments.expectedProfileURL != nil,
+        arguments.expectedProfileURL == nil || arguments.deleteProfileName != nil
+            || arguments.profileName != nil,
+        arguments.replaceProfileURL == nil || arguments.saveProfileName != nil
+    else {
+        throw CLIArgumentError.invalidConversionOption(
+            "Use --delete-profile with --expected-profile, and --replace-profile only with --save-profile.")
+    }
     guard managementCount <= 1 else {
         throw CLIArgumentError.invalidConversionOption("Choose one profile management operation.")
     }
@@ -126,6 +144,26 @@ func prepareProfiles(_ arguments: inout ParsedArguments, cancellation: Conversio
                 throw CLIArgumentError.invalidConversionOption(
                     "Import, export and listing cannot change conversion options.")
             }
+        }
+        if let name = arguments.showProfileName ?? arguments.deleteProfileName {
+            guard arguments.profileName == nil, arguments.json else {
+                throw CLIArgumentError.invalidConversionOption(
+                    "Profile details and deletion require --json and cannot be combined with --profile.")
+            }
+            let profile = try store.load(named: name)
+            try profile.requireLocalPermission(arguments.allowLocalProfile)
+            if let url = arguments.expectedProfileURL {
+                let expected = try ConversionProfileStore.readProfile(at: url)
+                guard profile == expected else {
+                    throw CLIArgumentError.invalidConversionOption(
+                        "The saved profile changed. Reload it before deleting.")
+                }
+                try store.delete(expected)
+                try writeJSON(CLIProfileResponse(profiles: [.init(profile)], path: nil))
+            } else {
+                try writeJSON(CLIProfileDetails(profile: profile))
+            }
+            return true
         }
         if arguments.listProfiles {
             guard arguments.profileName == nil, !arguments.allowLocalProfile else {
@@ -159,6 +197,12 @@ func prepareProfiles(_ arguments: inout ParsedArguments, cancellation: Conversio
                 throw CLIArgumentError.invalidConversionOption("--export-profile requires --profile NAME.")
             }
             let profile = try store.load(named: name)
+            if let expected = arguments.expectedProfileURL,
+                try ConversionProfileStore.readProfile(at: expected) != profile
+            {
+                throw CLIArgumentError.invalidConversionOption(
+                    "The saved profile changed. Reload it before exporting.")
+            }
             try ConversionProfileStore.export(
                 profile, to: url, allowLocalTargets: arguments.allowLocalProfile)
             if arguments.json {
@@ -171,8 +215,14 @@ func prepareProfiles(_ arguments: inout ParsedArguments, cancellation: Conversio
     }
     let explicit = try arguments.conversionOptions
     var resolved = explicit, output = arguments.outputURL
+    var preservedBinding: ConversionProfileDocumentBinding?
     if let name = arguments.profileName {
         let profile = try store.load(named: name)
+        if let url = arguments.expectedProfileURL, try ConversionProfileStore.readProfile(at: url) != profile
+        {
+            throw CLIArgumentError.invalidConversionOption(
+                "The saved profile changed. Reload it before applying it.")
+        }
         let source = arguments.saveProfileName != nil ? arguments.profileSource : arguments.inputURLs.first
         if profile.documentBinding != nil, !arguments.clearProfileSelection, arguments.saveProfileName == nil
         {
@@ -183,20 +233,50 @@ func prepareProfiles(_ arguments: inout ParsedArguments, cancellation: Conversio
                 )
             }
         }
+        // Beim Aktualisieren und Duplizieren mit geprüftem Profilstand
+        // bleibt die ursprüngliche Bindung samt Dokumentidentität erhalten.
+        let updating = arguments.replaceProfileURL != nil && arguments.saveProfileName == profile.name
+        let copying = arguments.expectedProfileURL != nil && arguments.saveProfileName != nil
+        if updating || copying,
+            arguments.profileSource == nil, !arguments.clearProfileSelection,
+            arguments.profileExplicit.isDisjoint(with: [
+                .pdfPages, .epubChapters, .presentationSlides, .spreadsheetSheets, .spreadsheetRanges,
+            ])
+        {
+            preservedBinding = profile.documentBinding
+        }
         let result = try profile.resolve(
             for: source, overriding: explicit, explicit: arguments.profileExplicit,
-            discardBoundSelection: arguments.clearProfileSelection,
+            discardBoundSelection: arguments.clearProfileSelection || preservedBinding != nil,
             allowLocalTargets: arguments.allowLocalProfile, cancellation: cancellation)
         resolved = result.options
         output = output ?? result.outputDirectory
         arguments.expectedSourceIdentity = result.expectedSourceIdentity
     }
     if let name = arguments.saveProfileName {
-        let profile = try ConversionProfile(
+        var profile = try ConversionProfile(
             name: name, options: resolved, boundSource: arguments.profileSource,
             outputDirectory: output, allowLocalTargets: arguments.allowLocalProfile,
             cancellation: cancellation)
-        try store.save(profile, allowLocalTargets: arguments.allowLocalProfile)
+        if let preservedBinding { profile.documentBinding = preservedBinding }
+        if let snapshot = arguments.expectedSourceURL {
+            // Gegen genau die Bytes prüfen, an die das Profil gebunden wurde.
+            // Ein erneutes Öffnen des Pfads könnte schon eine andere Datei lesen.
+            let identity = try ConversionSourceIdentity.readSnapshot(at: snapshot)
+            guard let binding = profile.documentBinding, identity.memberPath == nil,
+                binding.sha256 == identity.sha256, binding.byteCount == identity.byteCount
+            else {
+                throw ConversionProfileError(
+                    "The source changed after content selection. Read the document again.")
+            }
+        }
+        if let previous = arguments.replaceProfileURL {
+            let expected = try ConversionProfileStore.readProfile(at: previous)
+            try expected.requireLocalPermission(arguments.allowLocalProfile)
+            try store.update(profile, replacing: expected, allowLocalTargets: arguments.allowLocalProfile)
+        } else {
+            try store.save(profile, allowLocalTargets: arguments.allowLocalProfile)
+        }
         if arguments.json {
             try writeJSON(CLIProfileResponse(profiles: [.init(profile)], path: nil))
         } else {

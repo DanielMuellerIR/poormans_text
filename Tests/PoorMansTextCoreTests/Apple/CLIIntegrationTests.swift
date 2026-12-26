@@ -620,7 +620,25 @@ final class CLIIntegrationTests: XCTestCase {
         )
     }
 
-    private func runCLI(_ arguments: [String]) throws -> CLIProcessResult {
+    func testGermanAndFallbackHelp() throws {
+        let english = try runCLI(["--help"], language: "en")
+        let german = try runCLI(["--help"], language: "de-AT")
+        let french = try runCLI(["--help"], language: "fr-FR")
+        XCTAssertEqual(english.status, 0)
+        XCTAssertEqual(german.status, 0)
+        XCTAssertEqual(french.standardOutput, english.standardOutput)
+        XCTAssertTrue(german.standardOutput.hasPrefix("Aufruf:"))
+        XCTAssertTrue(english.standardOutput.hasPrefix("Usage:"))
+        func options(_ text: String) -> Set<String> {
+            Set(text.matches(of: /--[a-z][a-z-]+/).map { String($0.output) })
+        }
+        XCTAssertEqual(options(german.standardOutput), options(english.standardOutput))
+        let error = try runCLI(["--unbekannt"], language: "de")
+        XCTAssertEqual(error.status, 64)
+        XCTAssertTrue(error.standardError.hasPrefix("Fehler: Unbekannte Option: --unbekannt"))
+    }
+
+    private func runCLI(_ arguments: [String], language: String = "en") throws -> CLIProcessResult {
         let executable = Bundle(for: Self.self).bundleURL
             .deletingLastPathComponent()
             .appendingPathComponent("poormans-text")
@@ -629,6 +647,9 @@ final class CLIIntegrationTests: XCTestCase {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        var environment = ProcessInfo.processInfo.environment
+        environment["PMT_LANGUAGE"] = language
+        process.environment = environment
         let standardOutput = Pipe()
         let standardError = Pipe()
         process.standardOutput = standardOutput

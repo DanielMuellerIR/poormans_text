@@ -1,6 +1,8 @@
+import Foundation
 #if os(macOS)
 import CoreGraphics
 import PDFKit
+#endif
 
 /// Ein Tabellenbeleg braucht ein geschlossenes Gitter. Ausrichtung allein
 /// unterscheidet eine Tabelle nicht von nebeneinander gesetztem Fließtext.
@@ -15,6 +17,7 @@ enum PDFTableGeometry {
         }
     }
 
+    #if os(macOS)
     static func grids(on page: PDFPage, textHeight: CGFloat) -> [Grid] {
         guard page.rotation == 0, let reference = page.pageRef, let table = CGPDFOperatorTableCreate() else {
             return []
@@ -52,10 +55,16 @@ enum PDFTableGeometry {
         }
         let scanner = CGPDFScannerCreate(stream, table, Unmanaged.passUnretained(state).toOpaque())
         guard CGPDFScannerScan(scanner), !state.exhausted, state.ink.count <= 1_024 else { return [] }
+        return grids(ink: state.ink, textHeight: textHeight)
+    }
+    #endif
+
+    static func grids(ink: [CGRect], textHeight: CGFloat) -> [Grid] {
+        guard ink.count <= 1_024, textHeight.isFinite, textHeight > 0 else { return [] }
         let horizontal = merged(
-            state.ink.filter { $0.height < textHeight && $0.width > $0.height }, horizontal: true)
+            ink.filter { $0.height < textHeight && $0.width > $0.height }, horizontal: true)
         let vertical = merged(
-            state.ink.filter { $0.width < textHeight && $0.height > $0.width }, horizontal: false)
+            ink.filter { $0.width < textHeight && $0.height > $0.width }, horizontal: false)
         var result: [Grid] = []
         for top in horizontal {
             let columns = vertical.filter { line in touches(line, top) }.sorted { $0.midX < $1.midX }
@@ -84,9 +93,12 @@ enum PDFTableGeometry {
         a.insetBy(dx: -min(a.width, a.height) / 2, dy: -min(a.width, a.height) / 2).intersects(b)
     }
 
+    #if os(macOS)
     private static func reader(_ pointer: UnsafeMutableRawPointer?) -> PathReader {
         Unmanaged<PathReader>.fromOpaque(pointer!).takeUnretainedValue()
     }
+
+    #endif
 
     private static func merged(_ input: [CGRect], horizontal: Bool) -> [CGRect] {
         var output: [CGRect] = []
@@ -115,6 +127,7 @@ enum PDFTableGeometry {
         return output
     }
 
+    #if os(macOS)
     private final class PathReader {
         var matrix = CGAffineTransform.identity
         var lineWidth: CGFloat = 1
@@ -203,5 +216,5 @@ enum PDFTableGeometry {
             }
         }
     }
+    #endif
 }
-#endif

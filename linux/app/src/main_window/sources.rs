@@ -162,7 +162,7 @@ pub(crate) fn set_sources(state: &Shared, view: &View, paths: Vec<PathBuf>) {
     }
     view.rejection.set_text("");
     let mut s = state.borrow_mut();
-    s.generation += 1;
+    s.advance_generation();
     s.sources = paths;
     s.clipboard_source = None;
     #[cfg(feature = "ui-self-test")]

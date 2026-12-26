@@ -59,7 +59,16 @@ final class ProductInfoTests: XCTestCase {
             contentsOf: projectRoot.appendingPathComponent("CHANGELOG.md"),
             encoding: .utf8
         )
+        let currentHeading = changelog.split(separator: "\n").first { $0.hasPrefix("## ") }
+        XCTAssertTrue(currentHeading?.hasPrefix("## \(ProductInfo.version) — ") == true)
         XCTAssertTrue(changelog.contains("## 0.14.0 — 2026-09-30"))
+    }
+
+    func testCargoWorkspaceVersionMatchesSharedProductVersion() throws {
+        let manifest = try String(contentsOf: projectRoot.appendingPathComponent("Cargo.toml"), encoding: .utf8)
+        let workspace = try XCTUnwrap(manifest.components(separatedBy: "[workspace.package]\n").dropFirst().first)
+        let entries = workspace.split(separator: "\n").prefix { !$0.hasPrefix("[") }
+        XCTAssertTrue(entries.contains("version = \"\(ProductInfo.version)\""))
     }
 
     func testPublicLicenseMetadataUsesWTFPLVersion2() throws {

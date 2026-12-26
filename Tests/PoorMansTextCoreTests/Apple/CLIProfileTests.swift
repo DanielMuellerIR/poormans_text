@@ -117,6 +117,20 @@ final class CLIProfileTests: XCTestCase {
             try JSONSerialization.data(withJSONObject: receipts,options: [.prettyPrinted,.sortedKeys]).write(to: URL(fileURLWithPath: path).appendingPathComponent("matrix.json"))
         }
     }
+    func testSaveSelectionChecksInspectedSourceBeforeWritingProfile() throws {
+        let source = try PDFAnnotationFixture.make(in: root)
+        let identity = try DocumentConverter().inspectPDFContents(source).sourceIdentity
+        let snapshot = root.appendingPathComponent("source.json")
+        try JSONEncoder().encode(identity).write(to: snapshot)
+        let options = ["--profile-source", source.path, "--pdf-pages", "2", "--expected-source", snapshot.path, "--json"]
+        _ = try json(run(["--save-profile", "Original"] + options))
+        try (Data(contentsOf: source) + Data("\n%changed\n".utf8)).write(to: source)
+        let error = try json(run(["--save-profile", "Changed"] + options), status: 65)
+        XCTAssertTrue((error["error"] as? String)?.contains("source changed") == true)
+        _ = try json(run(["--show-profile", "Changed", "--json"]), status: 66)
+        _ = try json(run(["--show-profile", "Original", "--json"]))
+    }
+
     func testBoundSelectionRejectsOtherBytesAndCanBeClearedForStdout() throws {
         let source = try PDFAnnotationFixture.make(in: root)
         _ = try json(run(["--save-profile","Bound","--pdf-pages","2","--pdf-ocr","off","--profile-source",source.path,"--json"]))

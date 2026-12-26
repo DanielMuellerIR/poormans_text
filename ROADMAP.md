@@ -13,6 +13,16 @@ sowie EML, MSG, Apple Mail, MBOX, ENEX und PNG, JPEG, HEIC, TIFF, GIF, BMP und
 WebP sind implementiert. Ihre Importwege stehen in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Windows-Portierung
+
+Die [Prüfmatrix](docs/WINDOWS-PORT.md) trennt offene Funktionsvergleiche,
+native ARM64-Tests, x64-Emulation und native x64-Tests. Offen sind das
+Zusammenspiel mit installiertem Fastra und der Start isolierter Helfer
+aus einer nichtinteraktiven SSH-Sitzung. Bei den Bildvergleichen fehlen
+noch einzelne Dialoge, laufende Updates und weitere Skalierungen der
+mehrteiligen Inhaltsauswahl. Schrift, Umbrüche und Abstände können
+insbesondere in den Optionen und Profilen von macOS abweichen.
+
 ## Linux-Portierung
 
 Offen sind die Prüfung weiterer Distributionen und breitere natürliche
@@ -59,6 +69,9 @@ sinnvoll sein. Beides gehört derzeit nicht zum Umsetzungsumfang.
 
 ## Weitere offene Produktarbeit
 
+- Sparkle-Update aus der signierten Version 0.41.25 in einer isolierten
+  macOS-Testsitzung installieren und den automatischen Neustart mit der
+  aktualisierten Version bestätigen.
 - RTF: Fortlaufende Nummerierung über verschachtelte Aufzählungen hinweg
   erhalten. Pandoc zerlegt solche Listen teilweise in getrennte Listen mit
   erneutem Startwert; Text und Reihenfolge bleiben erhalten.

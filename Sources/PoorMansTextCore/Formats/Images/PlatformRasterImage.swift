@@ -1,7 +1,7 @@
 import Foundation
 #if os(Linux)
 import CPMTLinux
-#else
+#elseif os(macOS)
 import ImageIO
 import UniformTypeIdentifiers
 #endif
@@ -48,6 +48,19 @@ enum RasterImageBackend {
         case PMT_IMAGE_TOO_LARGE: throw RasterImageValidationError.exceedsLimits
         case PMT_IMAGE_OUT_OF_MEMORY: throw RasterImageValidationError.insufficientMemory
         default: throw RasterImageValidationError.invalid
+        }
+        #elseif os(Windows)
+        return try WindowsMediaBackend.withTemporaryDirectory { directory in
+            let snapshot = directory.appendingPathComponent("image")
+            try data.write(to: snapshot, options: .withoutOverwriting)
+            do {
+                let info = try WindowsMediaBackend.imageInfo(snapshot, in: directory)
+                return RasterImageInfo(
+                    fileExtension: info.fileExtension, width: info.width, height: info.height,
+                    frameCount: info.frameCount)
+            } catch is WindowsMediaBackend.InvalidMedia {
+                throw RasterImageValidationError.invalid
+            }
         }
         #else
         guard

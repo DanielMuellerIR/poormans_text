@@ -4,28 +4,43 @@
 
 # Poor Man’s Text
 
-[English](README.md) · [Deutsch](README.de.md)
+**🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
 Convert documents to Markdown and extract fields from PDF invoices and delivery
 notes to JSON. Poor Man’s Text includes a desktop app and the `poormans-text`
-command-line tool on macOS and Linux.
+command-line tool on macOS, Windows and Linux.
 
 ## Download and install
 
-The [latest release](../../releases/latest) provides a notarized Universal DMG
-for macOS 13 and later, plus x86-64 Linux packages and portable archives.
+The [release page](../../releases) lists the available downloads. Version
+0.41.29 adds Windows 11 to the Universal DMG for macOS 13 and later and
+the x86-64 Linux packages. Use the version number of your download in the
+examples below.
 Download the installer or archive and its matching `.sha256` file.
 
 **macOS.** Verify the download with
-`shasum -a 256 -c Poor-Mans-Text-0.41.26.dmg.sha256`. Open the DMG and drag the
+`shasum -a 256 -c Poor-Mans-Text-0.41.29.dmg.sha256`. Open the DMG and drag the
 app to Applications. The app can link its bundled CLI into a directory on
 `PATH`. Pandoc is available from its [official installer](https://pandoc.org/installing.html)
 or through Homebrew. The app offers installation help on startup if Pandoc is
 missing.
 
+**Windows 11.** Choose the x64 (Intel or AMD) or ARM64 setup and compare
+its SHA-256 hash using `Get-FileHash`. Setup installs the app and CLI for your
+account. Windows may show an unknown publisher because the EXE has no
+Authenticode signature. For portable use, extract the entire ZIP into a new
+folder. Both packages include Pandoc.
+[Installation and portable use](windows/Setup/README.md) · [Build and tests](docs/WINDOWS-BUILD.md)
+
+The Windows app uses German for a German display language and English otherwise.
+Press **F10 → File → Settings** to override it. In **File** you can also turn off
+daily GitHub checks or check manually. After you confirm, the app downloads
+the installer, verifies it against the signed update information and restarts
+after installation. Update portable copies manually.
+
 **Linux.** Verify the download with `sha256sum -c`. Install the DEB with
-`sudo apt install ./poormans-text_0.41.26-1_amd64.deb`, or install the Arch
-package with `sudo pacman -U ./poormans-text-0.41.26-1-x86_64.pkg.tar.zst`.
+`sudo apt install ./poormans-text_0.41.29-1_amd64.deb`, or install the Arch
+package with `sudo pacman -U ./poormans-text-0.41.29-1-x86_64.pkg.tar.zst`.
 From a portable archive, run `usr/bin/poormans-text-app` for GTK or
 `usr/bin/poormans-text` for the CLI. [Linux dependencies and installation](docs/LINUX-BUILD.md)
 
@@ -33,6 +48,10 @@ Run `poormans-text --formats` to see which imports are available on your system.
 Pandoc handles formats such as DOCX, ODT, RTF, HTML and EPUB. Spreadsheet and
 presentation imports use built-in readers. PDF, image and legacy Word imports
 use platform backends listed in the format catalog.
+
+The CLI help also follows the system language. Set the environment variable
+`PMT_LANGUAGE=de` or `PMT_LANGUAGE=en` to override it. Technical diagnostics,
+tool messages and protocol values may remain in English.
 
 The macOS app checks a signed update feed through Sparkle. You confirm any
 download or installation. See [privacy and update settings](PRIVACY.md).
@@ -58,6 +77,12 @@ Images and attachments are stored alongside the Markdown. A folder input
 searches for supported documents and mirrors its subfolders in the batch output.
 Each result is published only after conversion finishes. The source bytes and
 any existing result folders stay intact.
+
+To retry specific files, repeat the batch command with the original inputs in
+the same order and add `--retry-inputs retry.json`. The file must contain a
+nonempty JSON array of absolute paths from the batch. The CLI checks that all
+listed files still belong to the batch before writing any results. The first
+occurrence of each file determines its relative output folder.
 
 Textbundle packages Markdown and assets together. Use `--frontmatter` to include
 available document metadata. `--stdout` emits the Markdown of one document.
@@ -141,7 +166,7 @@ swift test
 
 [macOS build and test guide](docs/BUILD-AND-TEST.md) · [Linux build and packaging](docs/LINUX-BUILD.md) · [Architecture](docs/ARCHITECTURE.md)
 
-Source version **0.41.28**. [Release notes](docs/releases/0.41.28.md) · [Changelog](CHANGELOG.md)
+Source version **0.41.29**. [Release notes](docs/releases/0.41.29.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

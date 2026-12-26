@@ -1,10 +1,12 @@
 import Foundation
-#if os(Linux)
+#if os(Windows)
+import CPMTWindows
+#elseif os(Linux)
 import Glibc
 #else
 import Darwin
 #endif
-#if os(Linux)
+#if canImport(Crypto)
 import Crypto
 #else
 import CryptoKit
@@ -41,9 +43,18 @@ struct VerifiedFile {
         case couldNotRead
     }
 
-    let descriptor: Int32
+    #if os(Windows)
+    typealias Descriptor = UnsafeMutableRawPointer
+    let handle: WindowsFileSystem.Handle
+    private let cursor = Cursor()
+    var descriptor: Descriptor { handle.raw }
+    let info: PMTFileInfo
+    #else
+    typealias Descriptor = Int32
+    let descriptor: Descriptor
     /// Die Auskunft von `fstat` — Objekttyp und Größe des geöffneten Objekts.
     let info: stat
+    #endif
     let sourceURL: URL
     private let failure: (Failure) -> Error
 
@@ -54,7 +65,12 @@ struct VerifiedFile {
         failure: @escaping (Failure) -> Error,
         body: (VerifiedFile) throws -> T
     ) throws -> T {
-        try open(at: url, flags: O_RDONLY | O_NONBLOCK, failure: failure, body: body)
+        #if os(Windows)
+        let owned = try openRetained(at: url, failure: failure)
+        return try withExtendedLifetime(owned) { try body(owned.file) }
+        #else
+        return try open(at: url, flags: O_RDONLY | O_NONBLOCK, failure: failure, body: body)
+        #endif
     }
 
     /// Öffnet ein Paketmitglied, ohne einen symbolischen Verweis am letzten
@@ -66,19 +82,36 @@ struct VerifiedFile {
         failure: @escaping (Failure) -> Error,
         body: (VerifiedFile) throws -> T
     ) throws -> T {
-        try open(
+        #if os(Windows)
+        return try open(at: url, failure: failure, body: body)
+        #else
+        return try open(
             at: url,
             flags: O_RDONLY | O_NONBLOCK | O_NOFOLLOW,
             failure: failure,
             body: body
         )
+        #endif
     }
 
     /// Ein festes Paketmitglied relativ zum bereits gebundenen Paket öffnen.
     static func openMember<T>(
-        named name: String, in directory: Int32, sourceURL: URL,
+        named name: String, in directory: Descriptor, sourceURL: URL,
         failure: @escaping (Failure) -> Error, body: (VerifiedFile) throws -> T
     ) throws -> T {
+        #if os(Windows)
+        var code: UInt32 = 0
+        guard !name.utf16.contains(0),
+            let raw = (Array(name.utf16) + [0]).withUnsafeBufferPointer({
+                pmt_open_read(directory, $0.baseAddress, false, &code)
+            })
+        else {
+            throw failure(
+                .couldNotOpen("the package member could not be opened safely (Windows error \(code))"))
+        }
+        let handle = WindowsFileSystem.Handle(raw, parent: nil)
+        return try body(inspected(handle, at: sourceURL, failure: failure))
+        #else
         let descriptor = openat(directory, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw failure(.couldNotOpen(String(cString: strerror(errno)))) }
         defer { close(descriptor) }
@@ -86,6 +119,7 @@ struct VerifiedFile {
         guard fstat(descriptor, &info) == 0 else { throw failure(.couldNotInspect) }
         return try body(
             VerifiedFile(descriptor: descriptor, info: info, sourceURL: sourceURL, failure: failure))
+        #endif
     }
 
     /// Hält denselben geprüften Deskriptor für bedarfsgerechte spätere Zugriffe
@@ -93,13 +127,40 @@ struct VerifiedFile {
     final class Owned {
         let file: VerifiedFile
         fileprivate init(file: VerifiedFile) { self.file = file }
+        #if !os(Windows)
         deinit { close(file.descriptor) }
+        #endif
     }
 
-    static func openRetained(at url: URL, failure: @escaping (Failure) -> Error) throws -> Owned {
-        try openRetained(at: url, flags: O_RDONLY | O_NONBLOCK, failure: failure)
+    static func openRetained(
+        at url: URL, allowReplacement: Bool = false, failure: @escaping (Failure) -> Error
+    ) throws -> Owned {
+        #if os(Windows)
+        let handle: WindowsFileSystem.Handle
+        do {
+            handle = try WindowsFileSystem.openRead(at: url, allowReplacement: allowReplacement)
+        } catch {
+            throw failure(.couldNotOpen(error.localizedDescription))
+        }
+        return try Owned(file: inspected(handle, at: url, failure: failure))
+        #else
+        return try openRetained(at: url, flags: O_RDONLY | O_NONBLOCK, failure: failure)
+        #endif
     }
 
+    #if os(Windows)
+    static func inspected(
+        _ handle: WindowsFileSystem.Handle, at url: URL, failure: @escaping (Failure) -> Error
+    ) throws -> VerifiedFile {
+        guard let info = try? handle.inspect() else { throw failure(.couldNotInspect) }
+        return VerifiedFile(handle: handle, info: info, sourceURL: url, failure: failure)
+    }
+
+    private final class Cursor {
+        let lock = NSLock()
+        var offset: Int64 = 0
+    }
+    #else
     private static func open<T>(
         at url: URL,
         flags: Int32,
@@ -131,12 +192,62 @@ struct VerifiedFile {
         return Owned(file: VerifiedFile(descriptor: descriptor, info: info, sourceURL: url, failure: failure))
     }
 
+    #endif
+
     var isRegularFile: Bool {
+        #if os(Windows)
+        !isDirectory
+        #else
         info.st_mode & S_IFMT == S_IFREG
+        #endif
     }
 
     var isDirectory: Bool {
+        #if os(Windows)
+        pmt_info_is_directory(info)
+        #else
         info.st_mode & S_IFMT == S_IFDIR
+        #endif
+    }
+
+    private var isAtStart: Bool {
+        #if os(Windows)
+        cursor.lock.lock()
+        defer { cursor.lock.unlock() }
+        return cursor.offset == 0
+        #else
+        return lseek(descriptor, 0, SEEK_CUR) == 0
+        #endif
+    }
+
+    private func readPart(into base: UnsafeMutableRawPointer, length: Int, at position: Int64?) throws -> Int
+    {
+        #if os(Windows)
+        if position == nil { cursor.lock.lock() }
+        defer {
+            if position == nil { cursor.lock.unlock() }
+        }
+        let offset = position ?? cursor.offset
+        var amount: UInt32 = 0
+        var code: UInt32 = 0
+        guard pmt_read_at(descriptor, base, UInt32(clamping: length), offset, &amount, &code) else {
+            throw failure(.couldNotRead)
+        }
+        if position == nil { cursor.offset += Int64(amount) }
+        return Int(amount)
+        #else
+        while true {
+            let amount: Int
+            if let position {
+                amount = pread(descriptor, base, length, off_t(position))
+            } else {
+                amount = read(descriptor, base, length)
+            }
+            if amount >= 0 { return amount }
+            guard errno == EINTR else { throw failure(.couldNotRead) }
+            try ConversionExecution.check()
+        }
+        #endif
     }
 
     /// Füllt `buffer` und gibt zurück, wie viele Bytes wirklich kamen. Weniger
@@ -146,19 +257,14 @@ struct VerifiedFile {
     /// Ein durch ein Signal unterbrochener Lesevorgang wird wiederholt; für die
     /// reguläre Datei, die nach `isRegularFile` als Einzige übrig bleibt, hat
     /// `O_NONBLOCK` keine Wirkung.
-    func readFully(into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
+    func readFully(into buffer: UnsafeMutableRawBufferPointer, at position: Int64? = nil) throws -> Int {
         guard let base = buffer.baseAddress else { return 0 }
         var offset = 0
         while offset < buffer.count {
             try ConversionExecution.check()
-            let readBytes = read(descriptor, base + offset, buffer.count - offset)
-            if readBytes == 0 {
-                break
-            }
-            guard readBytes > 0 else {
-                if errno == EINTR { continue }
-                throw failure(.couldNotRead)
-            }
+            let readBytes = try readPart(
+                into: base + offset, length: buffer.count - offset, at: position.map { $0 + Int64(offset) })
+            if readBytes == 0 { break }
             offset += readBytes
         }
         return offset
@@ -176,27 +282,25 @@ struct VerifiedFile {
         maximumBytes: Int,
         chunkSize: Int,
         budgetExceeded: () -> Error,
+        check: () throws -> Void = {},
         consume: (UnsafeRawBufferPointer) throws -> Bool
     ) throws -> Int {
         var readTotal = 0
         let recording = ConversionExecution.current?.recording
-        let captures = recording?.captures(sourceURL) == true && lseek(descriptor, 0, SEEK_CUR) == 0
+        let captures = recording?.captures(sourceURL) == true && isAtStart
         var hash: SHA256? = captures ? SHA256() : nil
         var reachedEnd = false
         var buffer = [UInt8](repeating: 0, count: chunkSize)
         while true {
             try ConversionExecution.check()
-            let readBytes = buffer.withUnsafeMutableBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return read(descriptor, base, chunkSize)
+            try check()
+            let readBytes = try buffer.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { throw failure(.couldNotRead) }
+                return try readPart(into: base, length: raw.count, at: nil)
             }
             if readBytes == 0 {
                 reachedEnd = true
                 break
-            }
-            guard readBytes > 0 else {
-                if errno == EINTR { continue }
-                throw failure(.couldNotRead)
             }
             readTotal += readBytes
             guard readTotal <= maximumBytes else {

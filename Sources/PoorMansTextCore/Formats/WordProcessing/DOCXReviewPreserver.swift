@@ -1,5 +1,5 @@
 import Foundation
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import FoundationXML
 #endif
 
@@ -216,12 +216,16 @@ final class DOCXReviewPreserver {
                 directory: patch)
             patched.append("[Content_Types].xml")
         }
+        #if os(Windows)
+        try WindowsZIPUpdate.replace(in: reader.url, members: patched, from: patch)
+        #else
         let result = try ProcessRunner.run(
             executable: URL(fileURLWithPath: "/usr/bin/zip"),
             arguments: ["-q", "-0", reader.url.path, "-nw", "--"] + patched, currentDirectory: patch)
         guard result.status == 0 else {
             throw ImportFailure("the private DOCX review copy could not be packaged")
         }
+        #endif
         try ZIPArchiveInspector.withVerifiedReader(at: reader.url) { updated in
             guard updated.entryNames == reader.entryNames.union(added) else {
                 throw ImportFailure("DOCX review preparation changed unexpected package entries")
@@ -731,7 +735,7 @@ final class DOCXReviewPreserver {
         _ = try ImportXML.parse(data)
         let document = try XMLDocument(
             data: data, options: [.nodeLoadExternalEntitiesNever, .nodePreserveAll])
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         // XMLDocument.dtd ist unter FoundationXML/Linux nicht implementiert.
         let dtd = (document.children ?? []).compactMap { $0 as? XMLDTD }.first
         #else
@@ -787,7 +791,7 @@ final class DOCXReviewPreserver {
         return String(qualifiedName[...separator]) + name
     }
     private static func rename(_ node: XMLElement, to localName: String) {
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         // FoundationXML ändert nur den lokalen Namen und behält den Präfix.
         node.name = localName
         #else

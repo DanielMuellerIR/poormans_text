@@ -4,6 +4,11 @@ import PoorMansTextCore
 struct ParsedArguments {
     var profileName: String?
     var saveProfileName: String?
+    var showProfileName: String?
+    var deleteProfileName: String?
+    var expectedProfileURL: URL?
+    var replaceProfileURL: URL?
+    var listPages = false
     var importProfileURL: URL?
     var exportProfileURL: URL?
     var profileDirectory: URL?
@@ -12,8 +17,11 @@ struct ParsedArguments {
     var allowLocalProfile = false
     var clearProfileSelection = false
     var profileExplicit = Set<ConversionProfileOptionKey>()
+    var expectedSourceURL: URL?
+    var retryInputsURL: URL?
     var expectedSourceIdentity: ConversionSourceIdentity?
     var presentationIncludeNotes = true
+    var presentationNotesOnly = false
     var inputURLs = [URL]()
     var outputURL: URL?
     var pandocURL: URL?
@@ -53,14 +61,19 @@ struct ParsedArguments {
     var setsImageTextRecognition = false
 }
 
-#if os(Linux)
+#if os(Windows)
+private let ocrMethodHelp = "Local OCR method (structured requires a compatible runtime)."
+#elseif os(Linux)
 private let ocrMethodHelp =
     "Local OCR method (Linux structured: separately verified local model runtime required)."
 #else
 private let ocrMethodHelp = "Local OCR method (structured: macOS 26+, with fallback)."
 #endif
 
-let usage = """
+let usage =
+    germanCLI
+    ? germanUsage
+    : """
     Usage: poormans-text [options] INPUT [INPUT ...]
            poormans-text --formats [--json] [--pandoc PATH]
            poormans-text extract --mask FILE [--output-dir DIRECTORY] [--format json] INPUT [INPUT ...]
@@ -71,8 +84,12 @@ let usage = """
 
     Options:
       -o, --output DIRECTORY  Set the new output directory.
+          --retry-inputs FILE  Restrict a batch to a JSON array of absolute input paths.
           --profile NAME      Apply a saved profile; explicit options take precedence.
           --save-profile NAME Save options without converting an input.
+          --show-profile NAME Return the complete profile as JSON.
+          --replace-profile FILE  With --save-profile, require the previous profile from FILE.
+          --delete-profile NAME --expected-profile FILE  Remove only an unchanged profile.
           --list-profiles     List profile names and scopes.
           --import-profile FILE  Import a versioned profile without overwriting names.
           --export-profile FILE  Export --profile NAME to a new file.
@@ -91,19 +108,22 @@ let usage = """
           --sheets all|visible|RANGES  Select source sheet indices, e.g. 1,3-5.
           --sheet-name NAME   Select an exact sheet name (repeatable; excludes --sheets).
           --cell-range A1:B8  Select a cell rectangle on each selected sheet (repeatable).
+          --expected-source FILE  Check the input or profile source against a previously inspected identity.
+          --list-pages        Inspect PDF page count, labels and dimensions.
           --list-sheets       Inspect sheet names, indices and visibility without output folders.
           --slides RANGES    Select source slides, e.g. 1,3-5 (PPTX/PPTM/POTX/ODP).
           --notes on|off     Include presentation notes (default: on).
+          --default-notes on|off  Set the notes preference without restricting inputs to presentations.
           --list-slides      Inspect ordered slide titles and local notes references.
           --epub-chapters RANGES  Select EPUB spine entries, e.g. 1,3-5.
           --list-chapters     Inspect EPUB reading order and navigation without conversion.
           --docx-changes accept|reject|mark  Choose tracked DOCX text (default: accept); comments are retained.
           --image-ocr on|off  Add local OCR text for images (default) or preserve only the image asset.
-          --preview-page N / --preview-frame N  Return one bounded passive source PNG as JSON (Linux only; requires --json).
+          --preview-page N / --preview-frame N  Return one bounded passive source PNG as JSON (Linux and Windows; requires --json).
           --pdf-ocr auto|always|off  Choose local PDF OCR (default: auto).
           --pdf-pages RANGES  Select source pages, e.g. 1,3-5 (PDF inputs only).
           --ocr-method standard|structured  \(ocrMethodHelp)
-          --ocr-language CODES Comma-separated local OCR languages, e.g. de,en.
+          --ocr-language CODES Local OCR languages, e.g. de,en. Use --ocr-language= to reset.
           --pdf-layout auto|legacy  Reconstruct PDF structure or keep the previous extraction.
           --pdf-remove-headers-footers  Remove repeated text at page margins.
           --pdf-dehyphenate    Join conservative lowercase word breaks.
@@ -167,11 +187,12 @@ let usage = """
 /// --json` verschieden deuten.
 let valueOptions: Set<String> = [
     "--profile", "--save-profile", "--import-profile", "--export-profile", "--profiles-directory",
-    "--profile-source",
+    "--expected-source", "--retry-inputs", "--profile-source", "--show-profile", "--delete-profile",
+    "--replace-profile", "--expected-profile",
     "-o", "--output", "--pandoc", "--timeout", "--jobs", "--spreadsheet-format",
     "--preview-page", "--preview-frame", "--docx-changes", "--image-ocr", "--ocr-method", "--pdf-ocr",
     "--pdf-layout", "--ocr-language", "--pdf-pages", "--sheets", "--sheet-name", "--cell-range", "--slides",
-    "--notes", "--epub-chapters",
+    "--notes", "--default-notes", "--epub-chapters",
 ]
 
 /// Sagt VOR dem Parsen, ob `--json` als Option vorkommt, damit auch ein
@@ -267,6 +288,7 @@ private func apply(flag: String, to parsed: inout ParsedArguments) throws {
         parsed.pdfOptions.pdfDehyphenate = true
     case "--json": parsed.json = true
     case "--formats": parsed.listFormats = true
+    case "--list-pages": parsed.listPages = true
     case "--list-sheets": parsed.listSheets = true
     case "--list-slides": parsed.listSlides = true
     case "--list-chapters": parsed.listChapters = true
@@ -284,9 +306,15 @@ private func apply(option: String, value: String, to parsed: inout ParsedArgumen
     switch option {
     case "--profile": parsed.profileName = value
     case "--save-profile": parsed.saveProfileName = value
+    case "--show-profile": parsed.showProfileName = value
+    case "--delete-profile": parsed.deleteProfileName = value
+    case "--expected-profile": parsed.expectedProfileURL = try fileURL(value, option: option)
+    case "--replace-profile": parsed.replaceProfileURL = try fileURL(value, option: option)
     case "--import-profile": parsed.importProfileURL = try fileURL(value, option: option)
     case "--export-profile": parsed.exportProfileURL = try fileURL(value, option: option)
     case "--profiles-directory": parsed.profileDirectory = try fileURL(value, option: option)
+    case "--expected-source": parsed.expectedSourceURL = try fileURL(value, option: option)
+    case "--retry-inputs": parsed.retryInputsURL = try fileURL(value, option: option)
     case "--profile-source": parsed.profileSource = try fileURL(value, option: option)
     case "--timeout":
         guard let seconds = Double(value), seconds.isFinite, seconds > 0 else {
@@ -333,8 +361,11 @@ private func apply(option: String, value: String, to parsed: inout ParsedArgumen
     case "--ocr-language":
         parsed.setsPDFOptions = true
         do {
-            parsed.pdfOptions.ocrLanguages = try OCRLanguageSelection.resolve(
-                value.components(separatedBy: ","))
+            parsed.pdfOptions.ocrLanguages =
+                value.isEmpty
+                ? []
+                : try OCRLanguageSelection.resolve(
+                    value.components(separatedBy: ","))
         } catch { throw CLIArgumentError.invalidConversionOption(error.localizedDescription) }
     case "--jobs":
         guard let jobs = Int(value), (1...4).contains(jobs) else {
@@ -350,15 +381,18 @@ private func apply(option: String, value: String, to parsed: inout ParsedArgumen
         do {
             parsed.presentationSelection = PresentationSelection(
                 slides: try IndexSelection(value),
-                includeNotes: parsed.presentationSelection?.includeNotes ?? true)
+                includeNotes: parsed.presentationIncludeNotes)
         } catch { throw CLIArgumentError.invalidConversionOption("--slides: " + error.localizedDescription) }
-    case "--notes":
+    case "--notes", "--default-notes":
         guard ["on", "off"].contains(value) else {
-            throw CLIArgumentError.invalidConversionOption("--notes requires on or off")
+            throw CLIArgumentError.invalidConversionOption("\(option) requires on or off")
         }
         parsed.presentationIncludeNotes = value == "on"
-        parsed.presentationSelection = PresentationSelection(
-            slides: parsed.presentationSelection?.slides, includeNotes: value == "on")
+        if option == "--notes" { parsed.presentationNotesOnly = true }
+        if parsed.presentationNotesOnly || parsed.presentationSelection != nil {
+            parsed.presentationSelection = PresentationSelection(
+                slides: parsed.presentationSelection?.slides, includeNotes: value == "on")
+        }
     case "--sheets":
         guard !parsed.setsSheetSelection else {
             throw CLIArgumentError.invalidConversionOption(
@@ -422,7 +456,21 @@ func fileURL(_ path: String, option: String) throws -> URL {
     guard !path.isEmpty else {
         throw CLIArgumentError.invalidConversionOption("\(option) needs a path, but the value is empty")
     }
+    #if os(Windows)
+    // Vor URL-Initialisierung und Verzeichniserkennung keine UNC-, Geräte-
+    // oder laufwerksrelativen Pfade an Foundation weiterreichen.
+    let normalized = path.replacingOccurrences(of: "\\", with: "/")
+    guard !normalized.hasPrefix("//"),
+        !normalized.contains(":")
+            || normalized.range(of: #"^[a-zA-Z]:/[^:]*$"#, options: .regularExpression) != nil
+    else {
+        throw CLIArgumentError.invalidConversionOption("\(option) requires a local file path")
+    }
+    let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+    return URL(fileURLWithPath: path, isDirectory: false, relativeTo: base).standardizedFileURL
+    #else
     return fileURL(path)
+    #endif
 }
 
 func fileURL(_ path: String) -> URL {

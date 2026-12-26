@@ -1,0 +1,316 @@
+{
+  "version": "0.41.28",
+  "options": [
+    "--cell-range",
+    "--clear-profile-selection",
+    "--docx-changes",
+    "--epub-chapters",
+    "--export-profile",
+    "--format",
+    "--formats",
+    "--frontmatter",
+    "--help",
+    "--image-ocr",
+    "--import-profile",
+    "--jobs",
+    "--json",
+    "--list-chapters",
+    "--list-profiles",
+    "--list-sheets",
+    "--list-slides",
+    "--markdown-folder",
+    "--mask",
+    "--no-frontmatter",
+    "--no-pdf-dehyphenate",
+    "--no-pdf-remove-headers-footers",
+    "--no-report",
+    "--no-source-map",
+    "--notes",
+    "--ocr-language",
+    "--ocr-method",
+    "--output",
+    "--output-dir",
+    "--pandoc",
+    "--pdf-dehyphenate",
+    "--pdf-layout",
+    "--pdf-ocr",
+    "--pdf-pages",
+    "--pdf-remove-headers-footers",
+    "--preview-frame",
+    "--preview-page",
+    "--profile",
+    "--profile-local",
+    "--profile-source",
+    "--profiles-directory",
+    "--progress",
+    "--report",
+    "--save-profile",
+    "--sheet-name",
+    "--sheets",
+    "--slides",
+    "--source-map",
+    "--spreadsheet-format",
+    "--stdout",
+    "--textbundle",
+    "--timeout",
+    "--version"
+  ],
+  "formats": {
+    "rtf": {
+      "extensions": [
+        "rtf"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "rtfd": {
+      "extensions": [
+        "rtfd"
+      ],
+      "containers": [
+        "package"
+      ]
+    },
+    "docx": {
+      "extensions": [
+        "docx",
+        "docm",
+        "dotx",
+        "dotm"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "odt": {
+      "extensions": [
+        "odt"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "doc": {
+      "extensions": [
+        "doc"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "ods": {
+      "extensions": [
+        "ods"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "xlsx": {
+      "extensions": [
+        "xlsx",
+        "xlsm",
+        "xltx",
+        "xltm"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "xls": {
+      "extensions": [
+        "xls"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "odm": {
+      "extensions": [
+        "odm"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "image": {
+      "extensions": [
+        "png",
+        "jpg",
+        "jpeg",
+        "heic",
+        "tif",
+        "tiff",
+        "gif",
+        "bmp",
+        "webp"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "pdf": {
+      "extensions": [
+        "pdf"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "pptx": {
+      "extensions": [
+        "pptx",
+        "pptm",
+        "potx"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "odp": {
+      "extensions": [
+        "odp"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "ipynb": {
+      "extensions": [
+        "ipynb"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "csv": {
+      "extensions": [
+        "csv",
+        "tsv"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "html": {
+      "extensions": [
+        "html",
+        "htm",
+        "xhtml"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "webarchive": {
+      "extensions": [
+        "webarchive"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "epub": {
+      "extensions": [
+        "epub"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "latex": {
+      "extensions": [
+        "tex",
+        "latex"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "docbook": {
+      "extensions": [
+        "dbk",
+        "docbook"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "org": {
+      "extensions": [
+        "org"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "mediawiki": {
+      "extensions": [
+        "wiki",
+        "mediawiki"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "textile": {
+      "extensions": [
+        "textile"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "rst": {
+      "extensions": [
+        "rst"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "fb2": {
+      "extensions": [
+        "fb2"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "eml": {
+      "extensions": [
+        "eml",
+        "emlx"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "mbox": {
+      "extensions": [
+        "mbox"
+      ],
+      "containers": [
+        "file",
+        "package"
+      ]
+    },
+    "enex": {
+      "extensions": [
+        "enex"
+      ],
+      "containers": [
+        "file"
+      ]
+    },
+    "msg": {
+      "extensions": [
+        "msg"
+      ],
+      "containers": [
+        "file"
+      ]
+    }
+  }
+}

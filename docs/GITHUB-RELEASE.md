@@ -1,13 +1,14 @@
 # GitHub release procedure
 
 Release artifacts are built locally from one Git tag. The macOS app and DMG
-are signed and notarized locally. Linux packages are built on a Linux x86-64 host.
+are signed and notarized locally. Linux packages are built on a Linux x86-64 host. Build the Windows packages for
+x64 and ARM64 and [sign the Windows manifest](WINDOWS-BUILD.md#windows-updates-veröffentlichen).
 
 ## Repository metadata
 
 Suggested description:
 
-> Convert documents to Markdown and extract invoice and delivery note fields to JSON. Local OCR, desktop apps and CLI for macOS and Linux.
+> Convert documents to Markdown and extract invoice and delivery note fields to JSON. Local OCR, desktop apps and CLI for macOS, Windows and Linux.
 
 Suggested topics:
 
@@ -53,12 +54,13 @@ VERSION="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' \
    private vulnerability reporting, and wait for CI to pass.
 9. Build the Linux packages at the same tag with `./release-linux.sh --format all`.
    Verify the package inventory and checksums. Create a draft GitHub release
-   from the tag and attach the macOS and Linux downloads:
+   from the tag and attach the macOS, Windows and Linux downloads:
 
     ```sh
     gh release create "v$VERSION" \
       "Poor-Mans-Text-$VERSION.dmg" \
       "Poor-Mans-Text-$VERSION.dmg.sha256" \
+      "$WINDOWS_RELEASE_DIRECTORY"/* \
       "$LINUX_RELEASE_DIRECTORY"/* \
       --verify-tag \
       --draft \
@@ -67,8 +69,10 @@ VERSION="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' \
     ```
 
 Use a Linux release directory containing the four packages and their four checksum
-files. Download the draft assets again and verify all five checksums before publishing. No unsigned, ad-hoc-signed, or merely Developer-ID-signed build may be
-uploaded as the release application.
+files. Download the draft assets again and verify all checksums and the signed Windows manifest before publishing.
+The macOS build must be signed with Developer ID and notarized. Windows uses a
+separate signature for updates. Check all third-party license notices and
+corresponding source archives before distributing the Windows packages.
 
 10. Publishing the release starts `.github/workflows/publish-appcast.yml`, which
     signs the Sparkle appcast and deploys it to GitHub Pages. Check the workflow

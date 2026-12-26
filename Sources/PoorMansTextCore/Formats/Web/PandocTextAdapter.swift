@@ -1,5 +1,5 @@
 import Foundation
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import FoundationXML
 #endif
 
@@ -299,10 +299,14 @@ struct PandocTextAdapter: DocumentConversionAdapter {
             metadata = Self.htmlMetadata(in: html)
 
         case .epub:
+            // Der geprüfte Reader hält die private Kopie unter Windows mit
+            // Löschfreigabe offen. Die Auswahl ersetzt nur diese Arbeitskopie.
+            let reader: ZIPPackageReader
             let staged: URL
             do {
-                staged = try ZIPArchiveInspector.stageVerifiedPackage(
+                reader = try ZIPArchiveInspector.openVerifiedPackage(
                     from: context.resolvedInputURL, into: workDirectory, named: "verified-source.epub")
+                staged = reader.url
                 guard try Self.isEPUB(at: staged) else {
                     throw WebArchiveReader.WebArchiveError(
                         "the verified EPUB package changed after inspection")
@@ -315,7 +319,6 @@ struct PandocTextAdapter: DocumentConversionAdapter {
             }
             metadata = EPUBMetadataReader.read(fromPackageAt: staged)
             if let selection = context.options.epubChapters {
-                let reader = try ZIPArchiveInspector.inspectionSnapshot(at: staged)
                 let package: EPUBSelectionPackage
                 do {
                     package = try EPUBSelectionPackage(reader: reader)

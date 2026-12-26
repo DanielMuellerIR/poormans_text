@@ -35,11 +35,13 @@ func writeToStandardOutput(_ result: ConversionResult, cancellation: ConversionC
     try cancellation.checkCancellation()
     try writeOutput(markdown)
     for warning in result.warnings {
-        writeDiagnostic("Warning: \(warning)\n")
+        writeWarning(warning)
     }
     if !result.assets.isEmpty {
-        writeDiagnostic(
-            "Warning: \(result.assets.count) image asset(s) were not written; --stdout emits text only.\n")
+        writeWarning(
+            germanCLI
+                ? "Nicht gespeicherte Bilder: \(result.assets.count). --stdout gibt nur Text aus."
+                : "\(result.assets.count) image asset(s) were not written; --stdout emits text only.")
     }
 }
 
@@ -97,7 +99,7 @@ func convertBatch(
             } else {
                 try writeOutputLine(result.outputDirectory.path)
                 for warning in result.warnings {
-                    writeDiagnostic("Warning: \(item.inputURL.lastPathComponent): \(warning)\n")
+                    writeWarning("\(item.inputURL.lastPathComponent): \(diagnosticText(warning))")
                 }
             }
         case .failure(let error):
@@ -106,14 +108,17 @@ func convertBatch(
             if arguments.json {
                 entries.append(.failure(item.inputURL, error.localizedDescription))
             } else {
-                writeError("\(item.inputURL.path): \(error.localizedDescription)")
+                writeError("\(item.inputURL.path): \(diagnosticText(error.localizedDescription))")
             }
         }
     }
     if arguments.json {
         try writeJSON(JSONBatchResponse(ok: failures == 0, version: ProductInfo.version, results: entries))
     } else if failures > 0 {
-        writeError("\(failures) of \(inputs.count) inputs failed.")
+        writeError(
+            germanCLI
+                ? "\(failures) von \(inputs.count) Eingaben fehlgeschlagen."
+                : "\(failures) of \(inputs.count) inputs failed.")
     }
     return cancellation.isCancelled ? .cancelled : firstFailure ?? .success
 }

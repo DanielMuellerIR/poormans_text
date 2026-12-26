@@ -12,7 +12,7 @@ pub(super) fn cancel_job(state: &Shared, view: &View) {
             return;
         }
         s.cancelled = true;
-        s.generation += 1;
+        s.advance_generation();
         (
             s.active.clone(),
             s.clipboard_read.clone(),
@@ -52,7 +52,7 @@ pub(crate) fn launch_completed(
     view.rejection.set_text("");
     {
         let mut s = state.borrow_mut();
-        s.generation += 1;
+        s.advance_generation();
         s.cancelled = false;
         s.active = Some(job.handle);
         #[cfg(feature = "ui-self-test")]

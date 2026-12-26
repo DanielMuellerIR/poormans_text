@@ -32,6 +32,8 @@ public enum OCRLanguageSelection {
             if !resolved.contains(match) { resolved.append(match) }
         }
         return resolved
+        #elseif os(Windows)
+        return try TesseractOCR.resolveLanguages(languages, available: WindowsOCR.availableLanguages())
         #elseif os(Linux)
         return try LinuxOCR.resolveLanguages(languages, available: LinuxOCR.availableLanguages())
         #else

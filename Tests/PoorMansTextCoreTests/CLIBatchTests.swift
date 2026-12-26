@@ -58,6 +58,34 @@ final class CLIBatchTests: XCTestCase {
         )
     }
 
+    func testRetryPreservesFirstOccurrenceAndCreatesMissingAncestors() throws {
+        let folder = root.appendingPathComponent("Input")
+        let file = folder.appendingPathComponent("First/Second/Table.csv")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("Name,Value\nSelected,42\n".utf8).write(to: file)
+        try Data("Name,Value\nIgnored,23\n".utf8).write(to: folder.appendingPathComponent("Other.csv"))
+        let list = root.appendingPathComponent("retry.json")
+        try JSONEncoder().encode([file.resolvingSymlinksInPath().path]).write(to: list)
+        for direct in [true, false] {
+            let output = root.appendingPathComponent(direct ? "Direct" : "Nested")
+            let inputs = direct ? [file.path, folder.path] : [folder.path]
+            let response = try runCLI(["--json", "--retry-inputs", list.path,
+                "--output", output.path] + inputs)
+            XCTAssertEqual(response.status, 0, response.standardOutput)
+            let entries = try XCTUnwrap(decodeJSON(response.standardOutput)["results"] as? [[String: Any]])
+            XCTAssertEqual(entries.count, 1)
+            let parent = direct ? output : output.appendingPathComponent("First/Second")
+            let markdown = try String(contentsOf: parent.appendingPathComponent("Table-markdown/Table.md"), encoding: .utf8)
+            XCTAssertTrue(markdown.contains("Selected") && markdown.contains("42"))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.appendingPathComponent("Other-markdown").path))
+        }
+        try JSONEncoder().encode([file.path, list.path]).write(to: list)
+        let destination = root.appendingPathComponent("Rejected")
+        let rejected = try runCLI(["--json", "--retry-inputs", list.path, "-o", destination.path, folder.path])
+        XCTAssertNotEqual(rejected.status, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
     func testAFolderIsConvertedRecursivelyAndOutputMirrorsItsStructure() throws {
         try copyImage(to: "Eingang/Deckblatt.png")
         try copyImage(to: "Eingang/Anhang/Foto.jpg")
@@ -194,6 +222,9 @@ final class CLIBatchTests: XCTestCase {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        var environment = ProcessInfo.processInfo.environment
+        environment["PMT_LANGUAGE"] = "en"
+        process.environment = environment
         let standardOutput = Pipe()
         let diagnosticURL = root.appendingPathComponent(UUID().uuidString)
         try Data().write(to: diagnosticURL)

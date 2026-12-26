@@ -246,7 +246,7 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
             if changed {
                 let mut s = state.borrow_mut();
                 s.profile.name = next.clone();
-                s.generation += 1;
+                s.advance_generation();
                 drop(s);
                 view.destination.set_text("");
                 local.set_active(false);

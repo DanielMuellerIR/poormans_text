@@ -11,7 +11,7 @@ public struct MarkdownPreview: Sendable {
     public let text: String
     public let truncated: Bool
     public let matchesExpectedOutput: Bool?
-    public static let byteLimit = 256 * 1024
+    public static let byteLimit = RenderedMarkdownPreview.byteLimit
 
     public static func read(_ url: URL, limit: Int = byteLimit, expected: ConversionOutputFile? = nil) throws
         -> Self

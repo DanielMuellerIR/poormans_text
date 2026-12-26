@@ -14,7 +14,9 @@ fn locale_german(
         .or_else(|| messages.filter(|s| !s.is_empty()))
         .or(lang)
         .unwrap_or("")
-        .starts_with("de")
+        .split(['_', '-', '.', '@'])
+        .next()
+        .is_some_and(|code| code.eq_ignore_ascii_case("de"))
 }
 pub fn german() -> bool {
     locale_german(
@@ -569,6 +571,9 @@ mod tests {
     }
     #[test]
     fn language_overrides_c_locale() {
+        assert!(!locale_german(Some("fr:de"), None, None, None));
+        assert!(!locale_german(Some("default"), None, None, None));
+        assert!(locale_german(Some("de-AT"), None, None, None));
         assert!(locale_german(
             Some("de:en"),
             Some("C.UTF-8"),

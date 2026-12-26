@@ -46,13 +46,17 @@ final class CLIStreamTests: XCTestCase {
     private func runCLI(
         _ arguments: [String], closeReader: Bool = false
     ) throws -> (status: Int32, reason: Process.TerminationReason, output: String, diagnostic: String) {
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         let products = try XCTUnwrap(Bundle.main.executableURL).deletingLastPathComponent()
         #else
         let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
         #endif
         let process = Process()
+        #if os(Windows)
+        process.executableURL = products.appendingPathComponent("poormans-text.exe")
+        #else
         process.executableURL = products.appendingPathComponent("poormans-text")
+        #endif
         process.arguments = arguments
         let output = Pipe()
         let diagnostic = Pipe()

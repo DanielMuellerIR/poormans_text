@@ -89,7 +89,7 @@
 "File-system operation failed: %@" = "File-system operation failed: %@";
 "The folder contains no supported documents: %@" = "The folder contains no supported documents: %@";
 "The folder is the result of an earlier conversion: %@" = "The folder is the result of an earlier conversion: %@";
-"Could not read the folder %@: %@" = "Could not read the folder %@: %@";
+"Could not read %@: %@" = "Could not read %@: %@";
 "Conversion cancelled." = "Conversion cancelled.";
 "The conversion tool exceeded its time limit." = "The conversion tool exceeded its time limit.";
 "Cancel Conversion" = "Cancel Conversion";

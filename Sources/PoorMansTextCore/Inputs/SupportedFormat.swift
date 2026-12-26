@@ -62,6 +62,10 @@ public struct ExternalTool: RawRepresentable, Codable, Hashable, Sendable {
     }
 
     public static let pandoc = ExternalTool(rawValue: "pandoc")
+    #if os(Windows)
+    public static let windowsMedia = ExternalTool(rawValue: "pmt-media")
+    public static let windowsWord = ExternalTool(rawValue: "pmt-word")
+    #endif
     public static let textutil = ExternalTool(rawValue: "textutil")
     public static let bubblewrap = ExternalTool(rawValue: "bwrap")
     public static let processGuard = ExternalTool(rawValue: "poormans-text-process-guard")
@@ -114,8 +118,15 @@ public struct ExternalToolResolver {
         switch tool {
         case .pandoc:
             return (try? PandocTool.resolve(pandocExecutable, fileManager: fileManager)) != nil
+        #if os(Windows)
+        case .windowsMedia:
+            return fileManager.fileExists(
+                atPath: WindowsMediaBackend.toolsDirectory.appendingPathComponent("pmt-media.exe").path)
+        case .windowsWord: return WindowsLegacyWordAdapter.isAvailable
+        #else
         case .textutil:
             return fileManager.isExecutableFile(atPath: LegacyWordAdapter.textutilPath)
+        #endif
         #if os(Linux)
         case .libreOffice:
             return fileManager.isExecutableFile(atPath: "/usr/bin/libreoffice")

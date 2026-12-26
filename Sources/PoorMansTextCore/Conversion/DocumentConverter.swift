@@ -56,9 +56,32 @@ public struct DocumentConverter: Sendable {
                 checked[tool] = available
                 return !available
             }
-            let backendReason = adapters.first { $0.supportedFormats.contains(descriptor.format) }?
-                .unavailableReason(for: descriptor.format)
+            let adapter = adapters.first { $0.supportedFormats.contains(descriptor.format) }
             var availableDescriptor = descriptor
+            #if os(Windows)
+            let backendReason: String?
+            if descriptor.format == .image, adapter is WindowsImageAdapter {
+                // Derselbe isolierte Aufruf prüft WIC und die optionalen Codecs.
+                let optional: Set<String>
+                do {
+                    optional = try WindowsMediaBackend.capabilities(.image)
+                    backendReason = nil
+                } catch {
+                    optional = []
+                    backendReason = error.localizedDescription
+                }
+                availableDescriptor = SupportedFormat(
+                    format: .image,
+                    fileExtensions: descriptor.fileExtensions.filter {
+                        !["heic", "webp"].contains($0) || optional.contains($0)
+                    },
+                    containerKind: descriptor.containerKind, requiredTools: descriptor.requiredTools)
+            } else {
+                backendReason = adapter?.unavailableReason(for: descriptor.format)
+            }
+            #else
+            let backendReason = adapter?.unavailableReason(for: descriptor.format)
+            #endif
             #if os(Linux)
             if descriptor.format == .image, descriptor.fileExtensions.contains("heic"),
                 !(missing.isEmpty && backendReason == nil && LinuxRasterBackend.isHEICAvailable())
@@ -127,7 +150,12 @@ public struct DocumentConverter: Sendable {
         cancellation: ConversionCancellationToken? = nil,
         processTimeout: TimeInterval? = nil
     ) throws -> SourcePreview {
-        #if os(Linux)
+        #if os(Windows)
+        try FileSystemPath.validate(inputURL)
+        return try withDetectionContext(cancellation, processTimeout) {
+            try WindowsSourcePreview.render(inputURL, selection: selection)
+        }
+        #elseif os(Linux)
         return try withDetectionContext(cancellation, processTimeout) {
             try LinuxSourcePreview.render(inputURL, selection: selection)
         }
@@ -647,6 +675,12 @@ public struct DocumentConverter: Sendable {
         // BEVOR ein Adapter ihn öffnet: Ein `open` auf eine FIFO ohne Schreiber
         // kehrt nie zurück, und die Erkennung öffnet die Eingabe als Erstes.
         // Ein solcher Pfad ließ die Umwandlung ohne Zeitgrenze stehen.
+        #if os(Windows)
+        try WindowsFileSystem.validate(inputURL)
+        try VerifiedFile.open(at: inputURL, failure: { _ in ConversionError.inputDoesNotExist(inputURL) }) {
+            guard $0.isRegularFile || $0.isDirectory else { throw ConversionError.unsupportedInput(inputURL) }
+        }
+        #else
         var info = stat()
         guard stat(inputURL.path, &info) == 0 else {
             throw ConversionError.inputDoesNotExist(inputURL)
@@ -656,6 +690,7 @@ public struct DocumentConverter: Sendable {
             throw ConversionError.unsupportedInput(inputURL)
         }
 
+        #endif
         var matches = [DetectedInput]()
         var invalidInputs = [InvalidDetectedInput]()
         for adapter in adapters {
@@ -761,6 +796,9 @@ public struct DocumentConverter: Sendable {
         resolvedInputURL: URL,
         fileManager: FileManager
     ) throws {
+        #if os(Windows)
+        try WindowsFileSystem.validate(outputURL)
+        #endif
         try BatchSourceProtection.validate(
             [outputURL], sources: ConversionExecution.current?.protectedInputs ?? [])
         guard !fileManager.fileExists(atPath: outputURL.path) else {
@@ -798,6 +836,11 @@ public struct DocumentConverter: Sendable {
     }
 
     private func validateRelativePath(_ path: String) throws -> String {
+        #if os(Windows)
+        guard !path.contains(":"), !path.contains("\\"), !path.contains("\0") else {
+            throw ConversionError.fileSystemFailure("adapter produced an unsafe Windows output path")
+        }
+        #endif
         let components = NSString(string: path).pathComponents
         guard !path.isEmpty,
             !path.hasPrefix("/"),
@@ -940,6 +983,10 @@ struct StagedConversionResult: Sendable {
 private typealias PlatformLegacyWordAdapter = LegacyWordAdapter
 private typealias PlatformImageAdapter = ImageAdapter
 private typealias PlatformPDFAdapter = PDFAdapter
+#elseif os(Windows)
+private typealias PlatformLegacyWordAdapter = WindowsLegacyWordAdapter
+private typealias PlatformImageAdapter = WindowsImageAdapter
+private typealias PlatformPDFAdapter = WindowsPDFAdapter
 #else
 private typealias PlatformLegacyWordAdapter = LinuxLegacyWordAdapter
 private typealias PlatformImageAdapter = LinuxImageAdapter

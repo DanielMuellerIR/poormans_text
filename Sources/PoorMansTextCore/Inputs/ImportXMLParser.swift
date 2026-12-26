@@ -1,5 +1,5 @@
 import Foundation
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import FoundationXML
 #endif
 
@@ -24,10 +24,16 @@ import FoundationXML
 ///   und nicht in eine Voreinstellung.
 enum ImportXMLParser {
     static func make(_ xml: Data, delegate: any XMLParserDelegate) -> XMLParser {
-        #if os(Linux)
-        let parser = LinuxImportXMLParser(data: xml)
-        // Linux meldet interne Entitätsdeklarationen nicht verlässlich an Delegates.
-        parser.rejectionReason = LinuxImportXMLParser.rejectionReason(for: xml)
+        #if os(Linux) || os(Windows)
+        // Corelibs meldet interne Entitätsdeklarationen nicht verlässlich an Delegates.
+        let rejection = CorelibsImportXMLParser.rejectionReason(for: xml)
+        #if os(Windows)
+        let input = rejection == nil ? CorelibsImportXMLParser.windowsInput(xml) : xml
+        #else
+        let input = xml
+        #endif
+        let parser = CorelibsImportXMLParser(data: input)
+        parser.rejectionReason = rejection
         #else
         let parser = XMLParser(data: xml)
         #endif
@@ -39,14 +45,46 @@ enum ImportXMLParser {
     }
 }
 
-#if os(Linux)
-private final class LinuxImportXMLParser: XMLParser {
+#if os(Linux) || os(Windows)
+private final class CorelibsImportXMLParser: XMLParser {
     private static let encodingExpression = try? NSRegularExpression(
         pattern: #"encoding\s*=\s*['"]([A-Za-z][A-Za-z0-9._-]*)['"]"#)
     var rejectionReason: String?
     private var rejection: Error?
 
     override var parserError: Error? { rejection ?? super.parserError }
+
+    #if os(Windows)
+    // Das mit Swift ausgelieferte libxml2 kennt unter Windows nicht alle
+    // Zeichensätze. Erst nach der Prüfung des Originalprologs umkodieren.
+    static func windowsInput(_ data: Data) -> Data {
+        let hasBigEndianBOM = data.starts(with: [0, 0, 0xFE, 0xFF])
+        let bigEndian = hasBigEndianBOM || data.starts(with: [0, 0, 0, 0x3C])
+        let opening = Array("<?xml".utf8)
+        let declarationPrefix = bigEndian ? opening.flatMap { [0, 0, 0, $0] } : opening
+        guard data.dropFirst(hasBigEndianBOM ? 4 : 0).starts(with: declarationPrefix),
+            let expression = encodingExpression
+        else { return data }
+        let encoding: String.Encoding = bigEndian ? .utf32BigEndian : .windowsCP1252
+        // XML erlaubt beliebig viel Leerraum in der Deklaration. Den Abschluss
+        // in der Originalkodierung suchen, bevor das ganze Dokument umkodiert wird.
+        let terminator = bigEndian ? Data([0, 0, 0, 0x3F, 0, 0, 0, 0x3E]) : Data("?>".utf8)
+        guard let end = data.range(of: terminator),
+            let declaration = String(data: data[..<end.lowerBound], encoding: encoding)
+        else { return data }
+        let beginning = declaration.drop(while: { $0 == "\u{FEFF}" })
+        guard beginning.dropFirst(5).first?.isWhitespace == true,
+            let match = expression.firstMatch(
+                in: declaration, range: NSRange(declaration.startIndex..., in: declaration)),
+            let name = Range(match.range(at: 1), in: declaration),
+            declaration[name].uppercased() == (bigEndian ? "UTF-32BE" : "WINDOWS-1252"),
+            var text = String(data: data, encoding: encoding),
+            let target = Range(match.range(at: 1), in: text)
+        else { return data }
+        text.replaceSubrange(target, with: "UTF-8")
+        return Data(text.utf8)
+    }
+    #endif
 
     override func parse() -> Bool {
         if let rejectionReason {

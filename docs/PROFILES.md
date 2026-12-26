@@ -34,6 +34,14 @@ ohne Bindung verwenden** verwirft die Bindung nur für den aktuellen Aufruf;
 das gespeicherte Profil bleibt erhalten. Dienste mit Zwischenablagetext weisen
 Dokumentbindungen ebenfalls ab.
 
+Unter Windows speichert die App den Profilnamen und einen Prüfwert des
+gelesenen Profils. Sie stellt unveränderte portable Profile zusammen mit
+den gemerkten Einstellungen wieder her. Fehlt ein Profil, hat sich sein
+Inhalt geändert oder enthält es lokale Ziele, verlangt die App eine neue
+Auswahl. **Aktuelle Einstellungen** löst die Bindung ohne Änderung der
+Profildatei. Im Profilfenster wählt die Liste das zu bearbeitende Profil.
+**Profil neu laden** übernimmt die Werte in das Hauptfenster.
+
 ## Kurzbefehle
 
 Die Aktion **Dokument mit Profil umwandeln** verlangt ein gespeichertes Profil
@@ -112,6 +120,15 @@ Eine bytegleiche Kopie bleibt gültig. Das Prüfen und Konvertieren verändert d
 Quelle nicht. Die Konvertierung kontrolliert die erwartete Identität erneut vor
 Veröffentlichung; ein Austausch zwischen Vorprüfung und Import wird abgefangen.
 
+Beim Speichern einer Auswahl akzeptiert die CLI zusätzlich zu
+`--profile-source` die Option `--expected-source DATEI`. Die Datei enthält
+das JSON-Objekt `sourceIdentity` aus der Inhaltsübersicht. Die CLI vergleicht
+die Prüfsumme und Bytezahl mit der neu ermittelten Profilbindung, bevor sie
+das Profil schreibt. Die Windows-App nutzt diesen Abgleich beim Speichern aus
+der Inhaltsauswahl. „Dokument vollständig importieren“ hebt die gespeicherte
+Auswahl für diesen Auftrag und seine Wiederholungen auf. Das Profil bleibt
+beim nächsten normalen Öffnen unverändert.
+
 Ein solches Profil nimmt genau eine Datei. Mehrfach-/Ordnerimporte erfordern
 `--clear-profile-selection`; diese Option verwirft die gespeicherte Auswahl
 und ihre Bindung ausdrücklich. Weitere explizite Auswahloptionen beziehen sich
@@ -165,9 +182,10 @@ fehlender bekannter Felder ist der definierte Kompatibilitätsweg innerhalb Sche
 OCR-Sprachen müssen auf dem ausführenden System unterstützt sein; strukturierte
 OCR verwendet die bereits dokumentierte Verfügbarkeitsprüfung und den Rückfallweg.
 
-Der Standardspeicher liegt unter `~/Library/Application Support/PoorMansText/Profiles`.
+Unter macOS liegt der Standardspeicher unter `~/Library/Application Support/PoorMansText/Profiles`,
+unter Windows in `%LOCALAPPDATA%\PoorMansText\Profiles`.
 `--profiles-directory VERZEICHNIS` wählt ausdrücklich einen anderen lokalen Speicher.
-Neue Dateien haben Modus 0600, neu angelegte Verzeichnisse 0700. Dateinamen werden
+Auf Unix-Systemen haben neue Dateien Modus 0600, neu angelegte Verzeichnisse 0700. Dateinamen werden
 aus dem normalisierten Namen gehasht; fremde symbolische Verweise werden nicht
 beschrieben. Gleichzeitige Schreibvorgänge bekommen einen Fehler und können erneut
 aufgerufen werden. Eine vollständige Datei wird atomar publiziert.

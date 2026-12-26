@@ -395,11 +395,15 @@ struct ContentView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(warningMessages.enumerated()), id: \.offset) { _, warning in
-                            Label(warning, systemImage: "exclamationmark.triangle.fill")
-                                .font(.callout)
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
+                            Label(
+                                ConversionWarning.displayText(
+                                    warning, german: Bundle.main.preferredLocalizations.first == "de"),
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -515,11 +519,15 @@ struct ContentView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(outcome.warnings.enumerated()), id: \.offset) { _, warning in
-                            Label(warning, systemImage: "exclamationmark.triangle.fill")
-                                .font(.callout)
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
+                            Label(
+                                ConversionWarning.displayText(
+                                    warning, german: Bundle.main.preferredLocalizations.first == "de"),
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -727,10 +735,14 @@ struct ContentView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                 ForEach(Array(result.warnings.enumerated()), id: \.offset) { _, warning in
-                                    Label(warning, systemImage: "exclamationmark.triangle.fill")
-                                        .font(.callout)
-                                        .foregroundStyle(.orange)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                    Label(
+                                        ConversionWarning.displayText(
+                                            warning, german: Bundle.main.preferredLocalizations.first == "de"),
+                                        systemImage: "exclamationmark.triangle.fill"
+                                    )
+                                    .font(.callout)
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         case .failed(let message):

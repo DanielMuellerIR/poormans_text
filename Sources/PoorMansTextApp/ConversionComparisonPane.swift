@@ -209,7 +209,11 @@ struct ConversionComparisonPane: View {
                                     verbatim: ComparisonNavigation.kindLabel(warning.kind) + " · "
                                         + ComparisonNavigation.label(warning.location)
                                 ).font(.caption).foregroundStyle(.secondary)
-                                Text(verbatim: warning.message).lineLimit(2)
+                                Text(
+                                    verbatim: warning.forDisplay(
+                                        german: Bundle.main.preferredLocalizations.first == "de"
+                                    ).message
+                                ).lineLimit(2)
                             }
                         }.tag(index).padding(.vertical, 2)
                     }
@@ -234,7 +238,11 @@ struct ConversionComparisonPane: View {
                                             for: warning.location, mappings: result.sourceMappings) == nil
                                 )
                         }
-                        Text(verbatim: warning.message).font(.callout).textSelection(.enabled).frame(
+                        Text(
+                            verbatim: warning.forDisplay(
+                                german: Bundle.main.preferredLocalizations.first == "de"
+                            ).message
+                        ).font(.callout).textSelection(.enabled).frame(
                             maxWidth: .infinity, alignment: .leading)
                     }
                 }.frame(maxHeight: 70)

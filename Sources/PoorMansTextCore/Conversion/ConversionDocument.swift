@@ -170,6 +170,16 @@ enum CollectionOutputPaths {
         }
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         let url = root.appendingPathComponent(path).standardizedFileURL
+        #if os(Windows)
+        try WindowsFileSystem.validate(url)
+        try VerifiedFile.openWithoutFollowing(at: url, failure: { _ in ImportFailure("missing output file") })
+        {
+            guard FileSystemPath.hasPrefix(url.path, root.path + "/"), $0.isRegularFile, $0.info.st_nlink == 1
+            else {
+                throw ImportFailure("the collection reports a missing or unsafe output file")
+            }
+        }
+        #else
         var info = stat()
         guard FileSystemPath.hasPrefix(url.path, root.standardizedFileURL.path + "/"),
             FileSystemPath.equal(url.resolvingSymlinksInPath().path, url.path),
@@ -177,6 +187,7 @@ enum CollectionOutputPaths {
         else {
             throw ImportFailure("the collection reports a missing or unsafe output file")
         }
+        #endif
         return url
     }
 }

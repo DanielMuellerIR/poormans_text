@@ -1,5 +1,7 @@
-import Foundation
+#if canImport(CoreFoundation)
 import CoreFoundation
+#endif
+import Foundation
 
 /// Liest ein Safari-Webarchiv: eine Property-List mit der Hauptressource
 /// (HTML samt Adresse und Zeichensatz) und den Nebenressourcen (Bilder,
@@ -66,7 +68,7 @@ enum WebArchiveReader {
             else {
                 continue
             }
-            #if os(Linux)
+            #if os(Linux) || os(Windows)
             // URL-Serialisierung kodiert Unicode bytegetreu, bevor Swift-Dictionarys
             // kanonisch äquivalente lokale Ressourcenadressen zusammenfassen können.
             guard let key = URL(string: url)?.absoluteString else { continue }
@@ -95,6 +97,11 @@ enum WebArchiveReader {
 extension String.Encoding {
     /// IANA-Namen wie `utf-8` oder `iso-8859-1` in Foundation-Kodierungen.
     init?(ianaCharSetName name: String) {
+        #if os(Windows)
+        guard let codepage = WindowsCodepage.iana(name), let encoding = String.Encoding(codepage: codepage)
+        else { return nil }
+        self = encoding
+        #else
         #if os(Linux)
         guard let identifier = CFStringCreateWithCString(nil, name, CFStringBuiltInEncodings.UTF8.rawValue)
         else {
@@ -108,5 +115,6 @@ extension String.Encoding {
             return nil
         }
         self.init(rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding))
+        #endif
     }
 }

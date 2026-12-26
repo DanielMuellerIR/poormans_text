@@ -100,7 +100,7 @@ public enum AppErrorMessage {
             case .earlierResult(let url):
                 return format("The folder is the result of an earlier conversion: %@", url.path)
             case .fileSystemFailure(let url, let message):
-                return format("Could not read the folder %@: %@", url.path, message)
+                return format("Could not read %@: %@", url.path, message)
             }
         }
         return error.localizedDescription

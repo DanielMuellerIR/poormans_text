@@ -1,6 +1,9 @@
 import Foundation
 import Dispatch
-#if os(Linux)
+#if os(Windows)
+import WinSDK
+import ucrt
+#elseif os(Linux)
 import Glibc
 #else
 import Darwin
@@ -8,6 +11,27 @@ import Darwin
 import PoorMansTextCore
 
 private let cancellation = ConversionCancellationToken()
+#if os(Windows)
+// Die Desktop-App hält die Eingabepipe bis zum Abbruch offen. Normale
+// Konsolenaufrufe sollen bei umgeleiteter/geschlossener Eingabe weiterlaufen.
+private func installCancellation(_ token: ConversionCancellationToken) {
+    if ProcessInfo.processInfo.environment["PMT_CANCEL_ON_STDIN_EOF"] == "1" {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let input = FileHandle.standardInput
+            while let chunk = try? input.read(upToCount: 4096), !chunk.isEmpty {}
+            token.cancel()
+        }
+    }
+    SetConsoleCtrlHandler(
+        { event in
+            if event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT {
+                cancellation.cancel()
+                return true
+            }
+            return false
+        }, true)
+}
+#else
 // Dispatch verarbeitet Signale abseits des blockierten Hauptthreads. Im
 // Signalhandler selbst laufen keine Swift-Allokationen oder Dateizugriffe.
 private let signalSources: [DispatchSourceSignal] = [SIGINT, SIGTERM].map { number in
@@ -18,20 +42,25 @@ private let signalSources: [DispatchSourceSignal] = [SIGINT, SIGTERM].map { numb
     source.resume()
     return source
 }
+#endif
 private var parsedArguments = ParsedArguments()
 private let rawArguments = Array(CommandLine.arguments.dropFirst())
 private let isReceiptExtraction = rawArguments.first == "extract"
-#if os(Linux)
+#if os(Linux) || os(Windows)
 private let receiptEditorArguments =
     rawArguments.first == "--json" ? rawArguments.dropFirst() : rawArguments[...]
 private let isReceiptEditor = receiptEditorArguments.first == "receipt-editor"
 #endif
 
 do {
+    #if os(Windows)
+    installCancellation(cancellation)
+    #else
     // Ein gefangenes SIGPIPE lässt write() mit EPIPE zurückkehren.
     // Bei exec beginnt ein Kind wieder mit der Standardbehandlung.
     signal(SIGPIPE) { _ in }
     _ = signalSources
+    #endif
     // Der wertbewusste Vorabscan legt den Ausgabemodus fest, bevor der Parser
     // an einem früheren Argument scheitern kann.
     parsedArguments.json = requestsJSONOutput(rawArguments)
@@ -44,10 +73,15 @@ do {
         }
     }
     #endif
+    #if os(Windows) || os(macOS)
+    if try handlePreviewCommand(rawArguments, cancellation: cancellation) {
+        exit(CLIExitCode.success.rawValue)
+    }
+    #endif
     if isReceiptExtraction {
         exit(try runReceiptExtraction(rawArguments.dropFirst(), cancellation: cancellation))
     }
-    #if os(Linux)
+    #if os(Linux) || os(Windows)
     if isReceiptEditor {
         exit(try runReceiptEditor(receiptEditorArguments.dropFirst(), cancellation: cancellation))
     }
@@ -64,12 +98,38 @@ do {
         exit(CLIExitCode.success.rawValue)
     }
 
+    if parsedArguments.retryInputsURL != nil {
+        let inputs = parsedArguments.inputURLs
+        guard !inputs.isEmpty, inputs.count > 1 || InputEnumerator().isSearchableDirectory(inputs[0]),
+            !parsedArguments.writeToStandardOutput, !parsedArguments.listFormats, !parsedArguments.listPages,
+            !parsedArguments.listSheets, !parsedArguments.listSlides, !parsedArguments.listChapters,
+            parsedArguments.sourcePreview == nil, parsedArguments.expectedSourceURL == nil
+        else { throw CLIArgumentError.invalidConversionOption("--retry-inputs requires a batch conversion.") }
+    }
+
+    if parsedArguments.expectedSourceURL != nil {
+        let binding =
+            parsedArguments.saveProfileName != nil && parsedArguments.profileSource != nil
+            && parsedArguments.inputURLs.isEmpty
+        let single =
+            parsedArguments.inputURLs.count == 1
+            && !InputEnumerator().isSearchableDirectory(parsedArguments.inputURLs[0])
+        guard binding || single, !parsedArguments.listFormats,
+            !parsedArguments.listPages, !parsedArguments.listSheets, !parsedArguments.listSlides,
+            !parsedArguments.listChapters, parsedArguments.sourcePreview == nil
+        else {
+            throw CLIArgumentError.invalidConversionOption(
+                "--expected-source requires one input or a profile source.")
+        }
+    }
+
     if let selection = parsedArguments.sourcePreview {
         let arguments = parsedArguments
         guard arguments.json, arguments.inputURLs.count == 1, arguments.outputURL == nil,
             arguments.profileExplicit.isEmpty, !arguments.usesProfiles,
             arguments.epubChapters == nil, arguments.presentationSelection == nil,
-            !arguments.listFormats, !arguments.listSheets, !arguments.listSlides, !arguments.listChapters,
+            !arguments.listFormats, !arguments.listPages, !arguments.listSheets, !arguments.listSlides,
+            !arguments.listChapters,
             !arguments.setsSpreadsheetSelection, !arguments.setsSpreadsheetRendering,
             !arguments.setsImageTextRecognition,
             !arguments.setsPDFOptions, !arguments.setsDOCXChangeMode, !arguments.setsJobs,
@@ -91,12 +151,20 @@ do {
     if try prepareProfiles(&parsedArguments, cancellation: cancellation) {
         exit(CLIExitCode.success.rawValue)
     }
+    if let expected = parsedArguments.expectedSourceURL {
+        let identity = try ConversionSourceIdentity.readSnapshot(at: expected)
+        if let bound = parsedArguments.expectedSourceIdentity, bound != identity {
+            throw CLIArgumentError.invalidConversionOption(
+                "Profile and selection refer to different documents.")
+        }
+        parsedArguments.expectedSourceIdentity = identity
+    }
     let arguments = parsedArguments
 
     if arguments.listFormats {
         guard arguments.profileExplicit.subtracting([.pandocExecutable]).isEmpty, arguments.inputURLs.isEmpty,
             arguments.outputURL == nil,
-            !arguments.listSheets, !arguments.listSlides, !arguments.listChapters,
+            !arguments.listPages, !arguments.listSheets, !arguments.listSlides, !arguments.listChapters,
             arguments.epubChapters == nil, arguments.presentationSelection == nil,
             !arguments.setsSpreadsheetSelection, !arguments.setsJobs, !arguments.setsPDFOptions,
             !arguments.setsDOCXChangeMode, !arguments.setsSpreadsheetRendering,
@@ -118,9 +186,11 @@ do {
         throw CLIArgumentError.invalidConversionOption("--source-map requires --json or --report.")
     }
 
-    if arguments.listSheets || arguments.listSlides || arguments.listChapters {
+    if arguments.listPages || arguments.listSheets || arguments.listSlides || arguments.listChapters {
         guard arguments.profileExplicit.isEmpty,
-            [arguments.listSheets, arguments.listSlides, arguments.listChapters].filter({ $0 }).count == 1,
+            [arguments.listPages, arguments.listSheets, arguments.listSlides, arguments.listChapters].filter({
+                $0
+            }).count == 1,
             arguments.epubChapters == nil, arguments.presentationSelection == nil,
             arguments.inputURLs.count == 1, arguments.outputURL == nil, !arguments.writeToStandardOutput,
             !arguments.setsSpreadsheetSelection, !arguments.setsSpreadsheetRendering,
@@ -134,7 +204,16 @@ do {
                 "a content overview requires one matching document and cannot be combined with conversion options"
             )
         }
-        if arguments.listChapters {
+        if arguments.listPages {
+            let summary = try DocumentConverter().inspectPDFContents(
+                firstInputURL, cancellation: cancellation, processTimeout: arguments.timeout)
+            if arguments.json {
+                try writeJSON(PDFOverviewResponse(pdf: summary))
+            } else {
+                try writeOutputLine("Pages: \(summary.pageCount)")
+                for page in summary.pages { try writeOutputLine("\(page.number)\t\(page.label ?? "")") }
+            }
+        } else if arguments.listChapters {
             let summary = try DocumentConverter().inspectEPUBContents(
                 arguments.inputURLs[0], cancellation: cancellation, processTimeout: arguments.timeout)
             if arguments.json {
@@ -150,7 +229,7 @@ do {
                         "Chapter overview limited to the first \(summary.chapters.count) of \(summary.chapterCount) chapters.\n"
                     )
                 }
-                for warning in summary.diagnostics { writeDiagnostic("Warning: \(warning.message)\n") }
+                for warning in summary.diagnostics { writeWarning(warning.message) }
             }
         } else if arguments.listSlides {
             let summary = try DocumentConverter().inspectPresentationContents(
@@ -217,7 +296,10 @@ do {
     // bisherige Einzelweg mit unveränderter Antwort — darauf verlässt sich
     // Fastra. Alles andere ist ein Mehrfachlauf mit Listenantwort.
     if arguments.inputURLs.count > 1 || enumerator.isSearchableDirectory(firstInputURL) {
-        let inputs = try enumerator.enumerate(arguments.inputURLs, cancellation: cancellation)
+        var inputs = try enumerator.enumerate(arguments.inputURLs, cancellation: cancellation)
+        if let list = arguments.retryInputsURL {
+            inputs = try EnumeratedInput.retrySubset(inputs, matching: list)
+        }
         exit(
             try convertBatch(inputs, arguments: arguments, options: options, cancellation: cancellation)
                 .rawValue)
@@ -241,7 +323,7 @@ do {
     } else {
         try writeOutputLine(result.outputDirectory.path)
         for warning in result.warnings {
-            writeDiagnostic("Warning: \(warning)\n")
+            writeWarning(warning)
         }
     }
 
@@ -251,7 +333,7 @@ do {
     exit(CLIExitCode.inputOutput.rawValue)
 } catch {
     do {
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         if isReceiptEditor {
             exit(try writeReceiptCLIError(error, cancellation: cancellation))
         }

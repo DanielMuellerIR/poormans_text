@@ -1,16 +1,26 @@
 import Foundation
-#if os(Linux)
+#if os(Windows)
+import CPMTWindows
+#elseif os(Linux)
 import Glibc
 #else
 import Darwin
 #endif
 
-/// Benannte Profile liegen lokal; Publikation per Hardlink überschreibt auch
-/// bei konkurrierenden Schreibern oder Symlinks kein vorhandenes Ziel.
+/// Benannte Profile liegen lokal. Die exklusive Veröffentlichung schützt vor
+/// konkurrierenden Schreibern, auch wenn sie nicht unsere Sperre verwenden.
 public struct ConversionProfileStore: Sendable {
     public let directory: URL
     public static var defaultDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if os(Windows)
+        if let local = ProcessInfo.processInfo.environment["LOCALAPPDATA"], !local.isEmpty {
+            return URL(fileURLWithPath: local, isDirectory: true)
+                .appendingPathComponent("PoorMansText/Profiles", isDirectory: true)
+        }
+        #endif
+        return
+            (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser)
             .appendingPathComponent("PoorMansText/Profiles", isDirectory: true)
     }
     public init(directory: URL = Self.defaultDirectory) { self.directory = directory }
@@ -20,7 +30,38 @@ public struct ConversionProfileStore: Sendable {
             .precomposedStringWithCanonicalMapping
         return ConversionFileFingerprint.digest(Data(canonical.utf8)) + ".json"
     }
-    private func withDirectory<T>(create: Bool, _ body: (Int32) throws -> T) throws -> T {
+    #if os(Windows)
+    private typealias Directory = WindowsFileSystem.Directory
+
+    private func withDirectory<T>(create: Bool, _ body: (Directory) throws -> T) throws -> T {
+        try WindowsFileSystem.validate(directory)
+        func ensure(_ url: URL) throws -> Directory {
+            do {
+                return try Directory.open(at: url, writable: true)
+            } catch let failure as WindowsFileSystem.Failure where failure.isMissing && create {
+                let parent = url.deletingLastPathComponent()
+                guard parent.path != url.path, !url.lastPathComponent.isEmpty else { throw failure }
+                let base = try ensure(parent)
+                do {
+                    return try base.createPrivateDirectory(named: url.lastPathComponent)
+                } catch let collision as WindowsFileSystem.Failure where collision.isAlreadyExists {
+                    return try base.openDirectory(named: url.lastPathComponent, writable: true)
+                }
+            }
+        }
+        let handle: Directory
+        do {
+            handle = try ensure(directory)
+        } catch {
+            let missing = (error as? WindowsFileSystem.Failure)?.isMissing == true
+            throw ConversionProfileError(
+                "The profile directory could not be opened.", kind: missing ? .missing : .fileSystem)
+        }
+        return try withExtendedLifetime(handle) { try body(handle) }
+    }
+    #else
+    private typealias Directory = Int32
+    private func withDirectory<T>(create: Bool, _ body: (Directory) throws -> T) throws -> T {
         guard directory.isFileURL else {
             throw ConversionProfileError("The profile store must be a local directory.", kind: .fileSystem)
         }
@@ -45,8 +86,18 @@ public struct ConversionProfileStore: Sendable {
         defer { close(fd) }
         return try body(fd)
     }
-    private func storedNames() throws -> [String] {
+    #endif
+    private func storedNames(_ fd: Directory) throws -> [String] {
+        #if os(Windows)
+        let listing = try fd.listing()
+        var names = [String]()
+        while let entry = try listing.next() {
+            names.append(entry.name)
+            if names.count > 2_048 { break }
+        }
+        #else
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #endif
         guard names.count <= 2_048 else {
             throw ConversionProfileError("The profile directory exceeds 2048 entries.")
         }
@@ -58,6 +109,15 @@ public struct ConversionProfileStore: Sendable {
         }
         return files.sorted()
     }
+    #if os(Windows)
+    private func load(_ name: String, directoryFD: Directory) throws -> ConversionProfile {
+        let profile = try Self.readProfile(at: directory.appendingPathComponent(name))
+        guard try filename(profile.name) == name else {
+            throw ConversionProfileError("The stored profile name does not match its file.")
+        }
+        return profile
+    }
+    #else
     private func read(_ fd: Int32) throws -> Data {
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
@@ -98,14 +158,18 @@ public struct ConversionProfileStore: Sendable {
         }
         return profile
     }
+    #endif
     public func load(named name: String) throws -> ConversionProfile {
         let path = try filename(name)
         return try withDirectory(create: false) { try load(path, directoryFD: $0) }
     }
     public func profiles() throws -> [ConversionProfile] {
+        #if os(Windows)
+        try WindowsFileSystem.validate(directory)
+        #endif
         if !FileManager.default.fileExists(atPath: directory.path) { return [] }
         return try withDirectory(create: false) { fd in
-            try storedNames().map { try load($0, directoryFD: fd) }.sorted {
+            try storedNames(fd).map { try load($0, directoryFD: fd) }.sorted {
                 $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }
         }
@@ -114,14 +178,12 @@ public struct ConversionProfileStore: Sendable {
         try profile.requireLocalPermission(allowLocalTargets)
         let data = try profile.encoded(), name = try filename(profile.name)
         try withDirectory(create: true) { fd in
-            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-                throw ConversionProfileError("The profile store is busy; try again.", kind: .fileSystem)
+            try withEditLock(fd) {
+                guard try storedNames(fd).count < 256 else {
+                    throw ConversionProfileError("The profile store is limited to 256 profiles.")
+                }
+                try publish(data, named: name, directoryFD: fd)
             }
-            defer { flock(fd, LOCK_UN) }
-            guard try storedNames().count < 256 else {
-                throw ConversionProfileError("The profile store is limited to 256 profiles.")
-            }
-            try Self.publish(data, named: name, directoryFD: fd)
         }
     }
     /// Explizite Bearbeitung erfordert den zuvor gelesenen Stand. Alle eigenen
@@ -140,7 +202,7 @@ public struct ConversionProfileStore: Sendable {
                     throw ConversionProfileError(
                         "The saved profile changed. Reload it before editing.", kind: .fileSystem)
                 }
-                try Self.publish(data, named: name, directoryFD: fd, replacing: true)
+                try publish(data, named: name, directoryFD: fd, replacing: true)
             }
         }
     }
@@ -152,17 +214,28 @@ public struct ConversionProfileStore: Sendable {
                     throw ConversionProfileError(
                         "The saved profile changed. Reload it before deleting.", kind: .fileSystem)
                 }
+                #if os(Windows)
+                try fd.deleteFile(named: name)
+                #else
                 guard unlinkat(fd, name, 0) == 0 else {
                     throw ConversionProfileError("The profile could not be deleted.", kind: .fileSystem)
                 }
+                #endif
             }
         }
     }
-    private func withEditLock<T>(_ fd: Int32, _ body: () throws -> T) throws -> T {
+    private func withEditLock<T>(_ fd: Directory, _ body: () throws -> T) throws -> T {
+        #if os(Windows)
+        guard let lock = try? fd.createLock(named: ".profiles.lock") else {
+            throw ConversionProfileError("The profile store is busy; try again.", kind: .fileSystem)
+        }
+        defer { withExtendedLifetime(lock) {} }
+        #else
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             throw ConversionProfileError("The profile store is busy; try again.", kind: .fileSystem)
         }
         defer { flock(fd, LOCK_UN) }
+        #endif
         return try body()
     }
     public static func readProfile(at url: URL) throws -> ConversionProfile {
@@ -183,6 +256,9 @@ public struct ConversionProfileStore: Sendable {
             return try .decode(data)
         } catch let error as ConversionProfileError { throw error } catch {
             try ConversionExecution.check()
+            #if os(Windows)
+            try WindowsFileSystem.validate(url)
+            #endif
             throw ConversionProfileError(
                 "The imported profile could not be read as a regular file within its size limit.",
                 kind: FileManager.default.fileExists(atPath: url.path) ? .invalid : .missing)
@@ -198,10 +274,31 @@ public struct ConversionProfileStore: Sendable {
         else { throw ConversionProfileError("The profile export needs a local file path.") }
         let store = Self(directory: url.deletingLastPathComponent())
         try store.withDirectory(create: false) {
-            try publish(data, named: url.lastPathComponent, directoryFD: $0)
+            try store.publish(data, named: url.lastPathComponent, directoryFD: $0)
         }
     }
-    private static func publish(_ data: Data, named name: String, directoryFD: Int32, replacing: Bool = false)
+    #if os(Windows)
+    private func publish(_ data: Data, named name: String, directoryFD: Directory, replacing: Bool = false)
+        throws
+    {
+        let destination = directory.appendingPathComponent(name)
+        try WindowsFileSystem.validate(destination)
+        let temporary = ".pmt-profile-" + UUID().uuidString
+        do {
+            try directoryFD.writeNewFile(data, named: temporary)
+            defer { try? directoryFD.deleteFile(named: temporary) }
+            try ConversionExecution.check()
+            if replacing {
+                try directoryFD.renameReplacing(temporary, to: directoryFD, named: name)
+            } else {
+                try directoryFD.renameWithoutReplacing(temporary, to: directoryFD, named: name)
+            }
+        } catch let error as WindowsFileSystem.Failure where error.isAlreadyExists {
+            throw ConversionProfileError("The profile already exists.", kind: .collision)
+        }
+    }
+    #else
+    private func publish(_ data: Data, named name: String, directoryFD: Int32, replacing: Bool = false)
         throws
     {
         let temporary = ".profile-\(UUID().uuidString).tmp"
@@ -242,4 +339,5 @@ public struct ConversionProfileStore: Sendable {
                     : "The profile could not be published.", kind: errno == EEXIST ? .collision : .fileSystem)
         }
     }
+    #endif
 }

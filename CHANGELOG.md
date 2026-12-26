@@ -2,10 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
-## 0.41.28 — Release candidate
+## 0.41.29 — Release candidate
+
+- Add the Windows 11 desktop app, CLI, per-user setup and portable ZIP for x64 and ARM64, including Pandoc and local OCR.
+- Check GitHub Releases for signed Windows updates and ask before downloading and installing them.
+- Use German CLI help on German systems and English elsewhere. Keep machine-readable identifiers stable.
+- Improve EPUB selection on macOS and cancellation of result checks on Linux.
+
+## 0.41.28 — 2026-12-02
 
 - Carry forward the macOS binary size reduction and private crash symbols from 0.41.27.
 - Make the Linux package verification scripts pass the pinned CI formatter.
+- Preselect readable EPUB chapters on macOS, including chapters beyond the visible overview.
+- Report the affected path if macOS cannot read an item's filesystem attributes during a folder scan.
+- Cancel verification of a Linux result file when its selection changes, another open request replaces it, or the window closes.
 
 ## 0.41.27 — Release candidate
 

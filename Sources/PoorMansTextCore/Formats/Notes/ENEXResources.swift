@@ -1,4 +1,4 @@
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import Crypto
 #else
 import CryptoKit
@@ -294,6 +294,9 @@ struct ENEXResources {
             else {
                 throw ImportFailure("an ENEX PDF attachment does not match its declared type")
             }
+            return ("pdf", false)
+            #elseif os(Windows)
+            try WindowsPDFAttachment.validate(data)
             return ("pdf", false)
             #elseif os(Linux)
             try LinuxPDFAttachment.validate(data)

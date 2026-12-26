@@ -1,5 +1,7 @@
 import Foundation
-#if os(Linux)
+#if os(Windows)
+import CPMTWindows
+#elseif os(Linux)
 import Glibc
 #else
 import Darwin
@@ -83,11 +85,22 @@ enum VerifiedFileStaging {
         from source: VerifiedFile,
         to destinationURL: URL,
         maximumBytes: Int,
-        describedAs subject: String
+        describedAs subject: String,
+        check: () throws -> Void = {}
     ) throws -> Int {
         guard source.isRegularFile, source.info.st_size <= Int64(maximumBytes) else {
             throw StagingError(.source, "\(subject) is not a regular file within the supported size limit")
         }
+        #if os(Windows)
+        let destination: WindowsFileSystem.Handle
+        do {
+            destination = try WindowsFileSystem.createFile(at: destinationURL)
+        } catch {
+            throw StagingError(.destination, error.localizedDescription)
+        }
+        return try stage(
+            from: source, into: destination, maximumBytes: maximumBytes, describedAs: subject, check: check)
+        #else
         let destinationDescriptor = open(
             destinationURL.path,
             O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
@@ -109,11 +122,13 @@ enum VerifiedFileStaging {
             chunkSize: chunkSize,
             budgetExceeded: {
                 StagingError(.source, "\(subject) exceeds the supported size limit")
-            }
+            },
+            check: check
         ) { chunk in
             guard var position = chunk.baseAddress else { return true }
             var remaining = chunk.count
             while remaining > 0 {
+                try check()
                 let written = write(destinationDescriptor, position, remaining)
                 guard written > 0 else {
                     if written < 0, errno == EINTR { continue }
@@ -125,9 +140,53 @@ enum VerifiedFileStaging {
             return true
         }
 
+        try check()
         succeeded = true
         return copiedBytes
+        #endif
     }
+
+    #if os(Windows)
+    @discardableResult
+    static func stage(
+        from source: VerifiedFile, into destination: WindowsFileSystem.Handle,
+        maximumBytes: Int, describedAs subject: String, check: () throws -> Void = {}
+    ) throws -> Int {
+        var succeeded = false
+        defer {
+            if !succeeded { pmt_discard_file(destination.raw) }
+        }
+        guard source.isRegularFile, source.info.st_size >= 0, source.info.st_size <= Int64(maximumBytes)
+        else {
+            throw StagingError(.source, "\(subject) is not a regular file within the supported size limit")
+        }
+        let copied = try source.readChunks(
+            maximumBytes: maximumBytes, chunkSize: chunkSize,
+            budgetExceeded: { StagingError(.source, "\(subject) exceeds the supported size limit") },
+            check: check
+        ) { chunk in
+            guard var position = chunk.baseAddress else { return true }
+            var remaining = chunk.count
+            while remaining > 0 {
+                try ConversionExecution.check()
+                try check()
+                var amount: UInt32 = 0
+                var code: UInt32 = 0
+                guard pmt_write(destination.raw, position, UInt32(remaining), &amount, &code), amount > 0
+                else {
+                    throw StagingError(
+                        .destination, "the staging file could not be written (Windows error \(code))")
+                }
+                position += Int(amount)
+                remaining -= Int(amount)
+            }
+            return true
+        }
+        try check()
+        succeeded = true
+        return copied
+    }
+    #endif
 
     /// Legt eine private, begrenzte Arbeitskopie an und entfernt sie nach dem
     /// Aufruf wieder. Erkennungsadapter verwenden diesen Weg, wenn ein
@@ -145,11 +204,15 @@ enum VerifiedFileStaging {
             isDirectory: true
         )
         do {
+            #if os(Windows)
+            try WindowsFileSystem.createPrivateDirectory(at: root)
+            #else
             try FileManager.default.createDirectory(
                 at: root,
                 withIntermediateDirectories: false,
                 attributes: [.posixPermissions: 0o700]
             )
+            #endif
         } catch {
             throw StagingError(.destination, "the private inspection directory could not be created")
         }

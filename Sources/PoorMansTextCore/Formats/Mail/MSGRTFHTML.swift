@@ -1,5 +1,4 @@
 import Foundation
-import CoreFoundation
 
 /// Liest MS-OXRTFEX-HTML und normalisiert Unicode für den normalen RTF-Importer.
 enum MSGRTFHTML {
@@ -45,11 +44,8 @@ enum MSGRTFHTML {
         func flush() throws {
             guard !raw.isEmpty else { return }
             let codepage = fonts[state.font] ?? state.codepage
-            let cf = CFStringConvertWindowsCodepageToEncoding(codepage)
-            guard cf != kCFStringEncodingInvalidId,
-                let text = String(
-                    data: raw,
-                    encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cf)))
+            guard let encoding = String.Encoding(codepage: codepage),
+                let text = String(data: raw, encoding: encoding)
             else {
                 throw fail("the encapsulated MSG HTML code page cannot be decoded")
             }

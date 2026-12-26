@@ -18,7 +18,7 @@ final class ReceiptCLITests: XCTestCase {
         ] {
             let result = try run(arguments, from: directory)
             XCTAssertEqual(result.status, 2)
-            XCTAssertTrue(result.standardError.hasPrefix("Error: "))
+            XCTAssertTrue(result.standardError.hasPrefix("Error: ") || result.standardError.hasPrefix("Fehler: "))
             let object = try XCTUnwrap(try JSONSerialization.jsonObject(
                 with: Data(result.standardOutput.utf8)
             ) as? [String: Any])

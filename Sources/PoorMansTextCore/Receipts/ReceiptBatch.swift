@@ -1,7 +1,7 @@
 import Foundation
 #if os(macOS)
 import Darwin
-#else
+#elseif os(Linux)
 import Glibc
 #endif
 
@@ -34,11 +34,17 @@ public enum ReceiptBatch {
     ) throws -> ReceiptBatchSummary {
         try mask.validate()
         if let outputDirectory {
+            #if os(Windows)
+            guard (try? WindowsFileSystem.Directory.open(at: outputDirectory)) != nil else {
+                throw ReceiptError.invalidOutputDirectory(outputDirectory)
+            }
+            #else
             var isDirectory: ObjCBool = false
             guard outputDirectory.isFileURL,
                 FileManager.default.fileExists(atPath: outputDirectory.path, isDirectory: &isDirectory),
                 isDirectory.boolValue
             else { throw ReceiptError.invalidOutputDirectory(outputDirectory) }
+            #endif
         }
         let outputs = inputs.map { destination(for: $0, outputDirectory: outputDirectory) }
         let keys = outputs.map(pathKey)
@@ -66,6 +72,10 @@ public enum ReceiptBatch {
     {
         do {
             try ConversionExecution.check()
+            #if os(Windows)
+            try WindowsFileSystem.validate(input)
+            try WindowsFileSystem.validate(output)
+            #endif
             guard !conflict, !ReceiptJSON.destinationExists(output) else {
                 throw ReceiptError.outputConflict(output)
             }
@@ -86,6 +96,9 @@ public enum ReceiptBatch {
     }
 
     private static func pathKey(_ url: URL) -> String {
+        #if os(Windows)
+        return FileSystemPath.key(url.standardizedFileURL.path)
+        #else
         let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
         #if os(macOS)
         let caseSensitive = try? parent.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
@@ -95,6 +108,7 @@ public enum ReceiptBatch {
         let name = url.lastPathComponent
         #endif
         return parent.path + "/" + name
+        #endif
     }
 }
 
@@ -114,6 +128,15 @@ enum ReceiptJSON {
         try data.write(to: publication.temporaryRoot.appendingPathComponent("result"))
         do {
             try publication.publish(beforeRename: ConversionExecution.check)
+        } catch ConversionError.outputAlreadyExists {
+            throw ReceiptError.outputConflict(url)
+        }
+        #elseif os(Windows)
+        let publication = try WindowsOutputPublication(outputURL: url)
+        try data.write(
+            to: publication.temporaryRoot.appendingPathComponent("result"), options: .withoutOverwriting)
+        do {
+            try publication.publish()
         } catch ConversionError.outputAlreadyExists {
             throw ReceiptError.outputConflict(url)
         }
@@ -139,7 +162,11 @@ enum ReceiptJSON {
     }
 
     static func destinationExists(_ url: URL) -> Bool {
+        #if os(Windows)
+        return FileManager.default.fileExists(atPath: url.path)
+        #else
         var info = stat()
         return lstat(url.path, &info) == 0
+        #endif
     }
 }

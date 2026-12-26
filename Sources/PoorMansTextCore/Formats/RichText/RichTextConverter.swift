@@ -64,7 +64,7 @@ struct RichTextAdapter: DocumentConversionAdapter {
     ]
 
     private static var rtfdTools: [ExternalTool] {
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         [.pandoc]
         #else
         [.pandoc, .textutil]
@@ -247,7 +247,7 @@ struct RichTextAdapter: DocumentConversionAdapter {
         var conversionSourceURL = sourceURL
         var conversionKind = inputKind
         var representedRTFDNames = Set<String>()
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         let rtfdPreparation: LinuxRTFDPreparation?
         if inputKind == .rtfd {
             let prepared: LinuxRTFDPreparation
@@ -301,7 +301,7 @@ struct RichTextAdapter: DocumentConversionAdapter {
             html = html.replacingOccurrences(of: emptyParagraphMarker, with: "<br>")
         }
         html = unwrappingListParagraphs(in: html)
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         if let rtfdPreparation {
             html = try rtfdPreparation.restoringImages(
                 in: html, packageName: sourceURL.lastPathComponent, inputURL: inputURL)
@@ -346,7 +346,7 @@ struct RichTextAdapter: DocumentConversionAdapter {
                     kind: .approximation))
         }
 
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         if inputKind == .rtfd {
             if let rtfdPreparation, !rtfdPreparation.viewerLimitedFormats.isEmpty {
                 warnings.append(
@@ -388,7 +388,7 @@ struct RichTextAdapter: DocumentConversionAdapter {
         emptyParagraphMarker: String?
     ) throws -> RTFUnicodeProtector? {
         if kind == .rtfd {
-            #if os(Linux)
+            #if os(Linux) || os(Windows)
             throw ConversionError.fileSystemFailure("RTFD must be prepared before the RTF reader")
             #else
             let preparedRTFD = workDirectory.appendingPathComponent("marked.rtfd", isDirectory: true)
@@ -465,7 +465,7 @@ struct RichTextAdapter: DocumentConversionAdapter {
         } else {
             throw ConversionError.unsupportedInput(inputURL)
         }
-        #if !os(Linux)
+        #if os(macOS)
         return nil
         #endif
     }

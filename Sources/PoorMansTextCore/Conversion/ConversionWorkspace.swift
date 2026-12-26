@@ -6,6 +6,8 @@ final class ConversionWorkspace {
 
     #if os(Linux)
     private let publication: LinuxOutputPublication
+    #elseif os(Windows)
+    private let publication: WindowsOutputPublication
     #else
     private let outputURL: URL
     #endif
@@ -16,6 +18,9 @@ final class ConversionWorkspace {
     init(outputURL: URL) throws {
         #if os(Linux)
         publication = try LinuxOutputPublication(outputURL: outputURL)
+        temporaryRoot = publication.temporaryRoot
+        #elseif os(Windows)
+        publication = try WindowsOutputPublication(outputURL: outputURL)
         temporaryRoot = publication.temporaryRoot
         #else
         let root = outputURL.deletingLastPathComponent().appendingPathComponent(
@@ -32,7 +37,7 @@ final class ConversionWorkspace {
     }
 
     deinit {
-        #if !os(Linux)
+        #if os(macOS)
         try? FileManager.default.removeItem(at: temporaryRoot)
         #endif
     }
@@ -51,6 +56,9 @@ final class ConversionWorkspace {
         #if os(Linux)
         // Die Publikation prüft das gehaltene Elternverzeichnis selbst und behält
         // im Konfliktfall das konvertierte Ergebnis dort.
+        try publication.publish()
+        #elseif os(Windows)
+        try validatePathDestination()
         try publication.publish()
         #else
         try validatePathDestination()

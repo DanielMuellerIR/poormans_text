@@ -235,7 +235,7 @@ enum HTMLImageSourceResolver {
         return before + "src=\"\(escaped(localPath))\"" + after
     }
 
-    private static func escaped(_ text: String) -> String {
+    static func escaped(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -325,14 +325,25 @@ enum HTMLImageSourceResolver {
         guard FileSystemPath.hasPrefix(candidate.path, directory.standardizedFileURL.path + "/") else {
             return nil
         }
+        #if os(Windows)
+        guard (try? WindowsFileSystem.validate(candidate)) != nil else { return nil }
+        #endif
         let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
         guard FileSystemPath.hasPrefix(resolved.path, directoryPath) else {
             return nil
         }
+        #if os(Windows)
+        guard
+            (try? VerifiedFile.openWithoutFollowing(
+                at: candidate, failure: { _ in ImportFailure("unsafe image") }, body: { $0.isRegularFile }
+            )) == true
+        else { return nil }
+        #else
         var info = stat()
         guard lstat(resolved.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
             return nil
         }
+        #endif
         return resolved
     }
 

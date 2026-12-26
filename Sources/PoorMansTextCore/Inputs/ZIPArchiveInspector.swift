@@ -1,7 +1,7 @@
 import Foundation
 #if os(Linux)
 import Glibc
-#else
+#elseif !os(Windows)
 import Darwin
 #endif
 import zlib
@@ -46,9 +46,13 @@ enum ZIPArchiveInspector {
     static func withVerifiedReader<T>(at inputURL: URL, _ body: (ZIPPackageReader) throws -> T) throws -> T {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "PoorMansTextPackage-\(UUID())")
+        #if os(Windows)
+        try WindowsFileSystem.createPrivateDirectory(at: directory)
+        #else
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])
+        #endif
         defer { try? FileManager.default.removeItem(at: directory) }
         let reader = try openVerifiedPackage(from: inputURL, into: directory, named: "source.zip")
         return try body(reader)
@@ -71,6 +75,19 @@ enum ZIPArchiveInspector {
     ) throws -> URL {
         try openVerifiedPackage(from: inputURL, into: directory, named: name).url
     }
+
+    #if os(Windows)
+    static func writeWindowsUpdate(
+        of url: URL, members: [String], from patch: URL, write: (Data) throws -> Void
+    ) throws {
+        let archive = try Archive(url: url, mapsPrivateCopy: true)
+        try archive.writeWindowsUpdate(members: members, from: patch, write: write)
+    }
+
+    static func validateWindowsUpdate(at url: URL) throws {
+        try Archive(url: url, mapsPrivateCopy: true).verifyEntryContents()
+    }
+    #endif
 
     private static func stageCopy(from inputURL: URL, into directory: URL, named name: String) throws -> URL {
         // Öffnen, prüfen und begrenzt streamen in einem Zug — den Pfad erst zu
@@ -327,6 +344,7 @@ enum ZIPArchiveInspector {
                         compressedSize: compressedSize,
                         uncompressedSize: uncompressedSize,
                         localHeaderOffset: localHeaderOffset,
+                        centralHeaderRange: offset..<entryEnd,
                         isDirectory: name.hasSuffix("/")
                     )
                 )
@@ -449,23 +467,158 @@ enum ZIPArchiveInspector {
                             "the stored size of \(entry.name) does not match its declared size"
                         )
                     }
-                    try ZIPArchiveInspector.verifyChecksum(
-                        of: try data.bytes(in: contentRange),
-                        expected: entry.crc,
-                        entryName: entry.name
-                    )
+                    var checksum = zlib.crc32(0, nil, 0)
+                    for offset in stride(
+                        from: contentRange.lowerBound, to: contentRange.upperBound, by: 65_536)
+                    {
+                        try ConversionExecution.check()
+                        let chunk = try data.bytes(in: offset..<min(contentRange.upperBound, offset + 65_536))
+                        checksum = ZIPArchiveInspector.updateChecksum(checksum, with: chunk)
+                    }
+                    guard UInt32(truncatingIfNeeded: checksum) == entry.crc else {
+                        throw ArchiveError("the checksum of \(entry.name) is invalid")
+                    }
                 case 8:
                     try ZIPArchiveInspector.verifyDeflated(
-                        try data.bytes(in: contentRange),
-                        expectedSize: entry.uncompressedSize,
-                        expectedChecksum: entry.crc,
-                        entryName: entry.name
-                    )
+                        data, in: contentRange, expectedSize: entry.uncompressedSize,
+                        expectedChecksum: entry.crc, entryName: entry.name)
                 default:
                     throw ArchiveError("the ZIP compression method is unsupported")
                 }
             }
         }
+
+        #if os(Windows)
+        func writeWindowsUpdate(members: [String], from patch: URL, write: (Data) throws -> Void) throws {
+            try validateLayout()
+            let requested = Set(members)
+            guard members.count == requested.count else {
+                throw ArchiveError("the ZIP update declares a member more than once")
+            }
+            for name in members {
+                try Self.validateEntryName(name)
+                guard !name.hasSuffix("/"), name.utf8.count <= Int(UInt16.max) else {
+                    throw ArchiveError("the ZIP update contains an invalid member name")
+                }
+            }
+
+            let added = members.filter { entriesByName[$0] == nil }
+            let totalEntries = entries.count + added.count
+            guard totalEntries <= Limits.maximumEntryCount else {
+                throw ArchiveError("the updated ZIP would contain too many entries")
+            }
+            var uncompressed = entries.reduce(0) { total, entry in
+                total + (requested.contains(entry.name) ? 0 : entry.uncompressedSize)
+            }
+
+            var position = 0
+            var headerOffsets: [String: Int] = [:]
+            var changes: [String: (size: Int, checksum: UInt32)] = [:]
+
+            func emit(_ bytes: Data) throws {
+                try ConversionExecution.check()
+                guard bytes.count <= Limits.maximumArchiveSize - position else {
+                    throw ArchiveError("the updated ZIP exceeds the supported archive-size limit")
+                }
+                try write(bytes)
+                position += bytes.count
+            }
+
+            func emitReplacement(_ name: String, entry: Entry?) throws {
+                let path = name.split(separator: "/").reduce(patch) { $0.appendingPathComponent(String($1)) }
+                let replacement = try VerifiedFileStaging.contents(
+                    of: path,
+                    maximumBytes: min(
+                        Limits.maximumMetadataEntrySize, Limits.maximumUncompressedSize - uncompressed),
+                    describedAs: "the ZIP update member")
+                uncompressed += replacement.count
+                var checksum = zlib.crc32(0, nil, 0)
+                for offset in stride(from: 0, to: replacement.count, by: 65_536) {
+                    try ConversionExecution.check()
+                    checksum = ZIPArchiveInspector.updateChecksum(
+                        checksum,
+                        with: replacement.subdata(in: offset..<min(replacement.count, offset + 65_536)))
+                }
+
+                var header: Data
+                if let entry {
+                    let end = try contentRange(for: entry).lowerBound
+                    header = try data.subdata(in: entry.localHeaderOffset..<end)
+                } else {
+                    header = Data(count: 30)
+                    let encodedName = Data(name.utf8)
+                    header.writeZIPField(UInt32(0x04034B50), at: 0)
+                    header.writeZIPField(UInt16(20), at: 4)
+                    header.writeZIPField(UInt16(encodedName.count), at: 26)
+                    header.append(encodedName)
+                }
+                header.writeZIPField((entry?.flags ?? 0x0800) & 0x0800, at: 6)
+                header.writeZIPField(UInt16(0), at: 8)  // Gespeichert statt deflate.
+                header.writeZIPField(UInt32(truncatingIfNeeded: checksum), at: 14)
+                header.writeZIPField(UInt32(replacement.count), at: 18)
+                header.writeZIPField(UInt32(replacement.count), at: 22)
+                try emit(header)
+                try emit(replacement)
+                changes[name] = (replacement.count, UInt32(truncatingIfNeeded: checksum))
+            }
+
+            let ordered = entries.sorted { $0.localHeaderOffset < $1.localHeaderOffset }
+            for (index, entry) in ordered.enumerated() {
+                headerOffsets[entry.name] = position
+                if requested.contains(entry.name) {
+                    try emitReplacement(entry.name, entry: entry)
+                } else {
+                    // Nach validateLayout ist die Spanne lückenlos und enthält
+                    // ggf. auch den Data Descriptor des unveränderten Originals.
+                    let end =
+                        index + 1 == ordered.count ? centralOffset : ordered[index + 1].localHeaderOffset
+                    for offset in stride(from: entry.localHeaderOffset, to: end, by: 65_536) {
+                        try emit(data.bytes(in: offset..<min(end, offset + 65_536)))
+                    }
+                }
+            }
+            for name in added {
+                headerOffsets[name] = position
+                try emitReplacement(name, entry: nil)
+            }
+
+            let directoryOffset = position
+            for name in entries.map(\.name) + added {
+                let entry = entriesByName[name]
+                var record: Data
+                if let entry {
+                    record = try data.subdata(in: entry.centralHeaderRange)
+                } else {
+                    record = Data(count: 46)
+                    let encodedName = Data(name.utf8)
+                    record.writeZIPField(UInt32(0x02014B50), at: 0)
+                    record.writeZIPField(UInt16(20), at: 4)
+                    record.writeZIPField(UInt16(20), at: 6)
+                    record.writeZIPField(UInt16(encodedName.count), at: 28)
+                    record.append(encodedName)
+                }
+                if let change = changes[name] {
+                    record.writeZIPField((entry?.flags ?? 0x0800) & 0x0800, at: 8)
+                    record.writeZIPField(UInt16(0), at: 10)
+                    record.writeZIPField(change.checksum, at: 16)
+                    record.writeZIPField(UInt32(change.size), at: 20)
+                    record.writeZIPField(UInt32(change.size), at: 24)
+                }
+                guard let localOffset = headerOffsets[name] else {
+                    throw ArchiveError("the ZIP update lost the local header for \(name)")
+                }
+                record.writeZIPField(UInt32(localOffset), at: 42)
+                try emit(record)
+            }
+            var endRecord = Data(count: 22)
+            endRecord.writeZIPField(UInt32(0x06054B50), at: 0)
+            endRecord.writeZIPField(UInt16(totalEntries), at: 8)
+            endRecord.writeZIPField(UInt16(totalEntries), at: 10)
+            endRecord.writeZIPField(UInt32(position - directoryOffset), at: 12)
+            endRecord.writeZIPField(UInt32(directoryOffset), at: 16)
+            try emit(endRecord)
+        }
+        #endif
 
         /// Der Bytebereich des Eintragsinhalts, nachdem der lokale Header gegen
         /// den Verzeichniseintrag geprüft wurde.
@@ -917,6 +1070,7 @@ enum ZIPArchiveInspector {
         let compressedSize: Int
         let uncompressedSize: Int
         let localHeaderOffset: Int
+        let centralHeaderRange: Range<Int>
         let isDirectory: Bool
     }
 
@@ -936,7 +1090,8 @@ enum ZIPArchiveInspector {
         var layoutValidated = false
 
         init(url: URL, mapsPrivateCopy: Bool) throws {
-            let fileOwner = try VerifiedFile.openRetained(at: url, failure: packageFailure)
+            let fileOwner = try VerifiedFile.openRetained(
+                at: url, allowReplacement: mapsPrivateCopy, failure: packageFailure)
             let package = fileOwner.file
             guard package.isRegularFile else {
                 throw ArchiveError("the package is not a regular file")
@@ -947,6 +1102,11 @@ enum ZIPArchiveInspector {
                 throw ArchiveError("the package exceeds the supported archive-size limit")
             }
             count = Int(package.info.st_size)
+            #if os(Windows)
+            // Blockweises Lesen begrenzt den Speicher auch für große Arbeitskopien.
+            mapped = nil
+            owned = fileOwner
+            #else
             if mapsPrivateCopy {
                 if count > 0, isOnALocalVolume(package.descriptor),
                     let bytes = mappedContents(package.descriptor, length: count)
@@ -960,6 +1120,7 @@ enum ZIPArchiveInspector {
                 mapped = nil
                 owned = fileOwner
             }
+            #endif
         }
 
         func bytes(in range: Range<Int>) throws -> Data {
@@ -973,18 +1134,10 @@ enum ZIPArchiveInspector {
             }
             let length = range.count <= 65_536 ? min(65_536, count - range.lowerBound) : range.count
             var bytes = Data(count: length)
-            try bytes.withUnsafeMutableBytes { buffer in
-                var consumed = 0
-                while consumed < length {
-                    try ConversionExecution.check()
-                    let amount = pread(
-                        owned!.file.descriptor, buffer.baseAddress!.advanced(by: consumed),
-                        length - consumed, off_t(range.lowerBound + consumed))
-                    if amount < 0, errno == EINTR { continue }
-                    guard amount > 0 else { throw ArchiveError("the package could not be read completely") }
-                    consumed += amount
-                }
+            let consumed = try bytes.withUnsafeMutableBytes {
+                try owned!.file.readFully(into: $0, at: Int64(range.lowerBound))
             }
+            guard consumed == length else { throw ArchiveError("the package could not be read completely") }
             if range.count <= 65_536 {
                 cache = bytes
                 cacheOffset = range.lowerBound
@@ -1027,6 +1180,7 @@ enum ZIPArchiveInspector {
         }
     }
 
+    #if !os(Windows)
     /// Abgebildet wird nur von einem lokalen Datenträger. Kürzt jemand eine
     /// abgebildete Datei, endet jeder Zugriff hinter dem neuen Ende mit SIGBUS —
     /// auf einem Netzlaufwerk kann das jederzeit ein anderer Rechner tun. Genau
@@ -1085,6 +1239,8 @@ enum ZIPArchiveInspector {
         return data
     }
 
+    #endif
+
     private static func inflate(
         _ compressed: Data,
         expectedSize: Int,
@@ -1138,7 +1294,8 @@ enum ZIPArchiveInspector {
     /// Bytes entstehen als deklariert, endet der Lauf sofort — genau das ist der
     /// Schutz gegen einen klein deklarierten, in Wahrheit riesigen Eintrag.
     private static func verifyDeflated(
-        _ compressed: Data,
+        _ source: ArchiveBytes,
+        in range: Range<Int>,
         expectedSize: Int,
         expectedChecksum: UInt32,
         entryName: String
@@ -1162,40 +1319,46 @@ enum ZIPArchiveInspector {
         var checksum = zlib.crc32(0, nil, 0)
         var status = Z_OK
 
-        compressed.withUnsafeBytes { input in
-            stream.next_in = UnsafeMutablePointer<Bytef>(
-                mutating: input.bindMemory(to: Bytef.self).baseAddress
-            )
-            stream.avail_in = uInt(input.count)
-
-            while status == Z_OK {
-                if ConversionExecution.isCancelled { return }
-                status = buffer.withUnsafeMutableBufferPointer { output -> Int32 in
-                    stream.next_out = output.baseAddress
-                    stream.avail_out = uInt(output.count)
-                    let step = zlib.inflate(&stream, Z_NO_FLUSH)
-                    let chunk = output.count - Int(stream.avail_out)
-                    if chunk > 0, let baseAddress = output.baseAddress {
-                        checksum = zlib.crc32(checksum, baseAddress, uInt(chunk))
-                        produced += chunk
+        for offset in stride(from: range.lowerBound, to: range.upperBound, by: 65_536) {
+            guard status == Z_OK else { break }
+            let end = min(range.upperBound, offset + 65_536)
+            let compressed = try source.bytes(in: offset..<end)
+            try compressed.withUnsafeBytes { input in
+                stream.next_in = UnsafeMutablePointer(mutating: input.bindMemory(to: Bytef.self).baseAddress)
+                stream.avail_in = uInt(input.count)
+                repeat {
+                    try ConversionExecution.check()
+                    status = buffer.withUnsafeMutableBufferPointer { output -> Int32 in
+                        stream.next_out = output.baseAddress
+                        stream.avail_out = uInt(output.count)
+                        let step = zlib.inflate(&stream, Z_NO_FLUSH)
+                        let count = output.count - Int(stream.avail_out)
+                        if count > 0 {
+                            checksum = zlib.crc32(checksum, output.baseAddress, uInt(count))
+                            produced += count
+                        }
+                        return step
                     }
-                    return step
-                }
-                if produced > expectedSize {
-                    return
-                }
+                    guard produced <= expectedSize else {
+                        throw ArchiveError(
+                            "\(entryName) expands beyond the size declared in the ZIP directory")
+                    }
+                } while status == Z_OK
+                    && (stream.avail_in > 0 || (end == range.upperBound && stream.avail_out == 0))
             }
         }
 
-        try ConversionExecution.check()
-        guard produced <= expectedSize else {
-            throw ArchiveError("\(entryName) expands beyond the size declared in the ZIP directory")
-        }
-        guard status == Z_STREAM_END, produced == expectedSize, stream.avail_in == 0 else {
+        guard status == Z_STREAM_END, produced == expectedSize, Int(stream.total_in) == range.count else {
             throw ArchiveError("the compressed data for \(entryName) is invalid")
         }
         guard UInt32(truncatingIfNeeded: checksum) == expectedChecksum else {
             throw ArchiveError("the checksum of \(entryName) is invalid")
+        }
+    }
+
+    private static func updateChecksum(_ checksum: uLong, with data: Data) -> uLong {
+        data.withUnsafeBytes { bytes in
+            zlib.crc32(checksum, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(bytes.count))
         }
     }
 
@@ -1299,3 +1462,14 @@ private extension Data {
             | UInt32(self[offset + 3]) << 24
     }
 }
+
+#if os(Windows)
+private extension Data {
+    mutating func writeZIPField<T: FixedWidthInteger>(_ value: T, at offset: Int) {
+        var encoded = value.littleEndian
+        Swift.withUnsafeBytes(of: &encoded) {
+            replaceSubrange(offset..<(offset + $0.count), with: $0)
+        }
+    }
+}
+#endif

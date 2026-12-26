@@ -4,6 +4,13 @@ import CoreGraphics
 import PDFKit
 #endif
 
+#if os(Linux) || os(Windows)
+struct ReceiptPDFPageGeometry: Codable {
+    let bounds: ReceiptRectangle
+    let rotation: Int
+}
+#endif
+
 public enum ReceiptPDF {
     static let maximumSourceBytes = 64 * 1_024 * 1_024
     static let maximumPages = 1_000
@@ -13,6 +20,8 @@ public enum ReceiptPDF {
     public static func read(at url: URL) throws -> ReceiptDocument {
         #if os(macOS)
         return try read(open(at: url))
+        #elseif os(Windows)
+        return try WindowsReceiptPDF.read(at: url).document
         #else
         return try LinuxReceiptPDF.read(at: url).document
         #endif

@@ -20,6 +20,29 @@ final class InputEnumeratorTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    func testResourceValueFailureReportsTheAffectedDocumentWithoutReturningPartialBatch() throws {
+        let healthy = root.appendingPathComponent("readable.docx")
+        let unavailable = root.appendingPathComponent("unavailable.docx")
+        try Data("Synthetic text".utf8).write(to: healthy)
+        try Data("Synthetic text".utf8).write(to: unavailable)
+        let enumerator = InputEnumerator(
+            descriptors: DocumentConverter().supportedFormatDescriptors,
+            readResourceValues: { url, keys in
+                if url.lastPathComponent == unavailable.lastPathComponent {
+                    throw CocoaError(.fileReadNoPermission)
+                }
+                return try url.resourceValues(forKeys: keys)
+            }
+        )
+        XCTAssertThrowsError(try enumerator.enumerate([healthy, root])) { error in
+            guard case InputEnumerationError.fileSystemFailure(let url, let message) = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+            XCTAssertEqual(url.lastPathComponent, unavailable.lastPathComponent)
+            XCTAssertEqual(message, CocoaError(.fileReadNoPermission).localizedDescription)
+        }
+    }
+
     func testAFolderYieldsSupportedFilesInFinderOrderAndMirrorsSubfolders() throws {
         try touch("Kapitel 10.docx")
         try touch("Kapitel 2.docx")

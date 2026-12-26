@@ -18,6 +18,37 @@ public enum ContentOverview: Sendable {
         case .complete: nil
         }
     }
+
+    public var positionCount: Int {
+        switch self {
+        case .pdf(let value): value.pageCount
+        case .spreadsheet(let value): value.sheets.count
+        case .presentation(let value): value.slideCount
+        case .epub(let value): value.chapterCount
+        case .complete: 0
+        }
+    }
+
+    public var allSelectablePositions: String {
+        switch self {
+        case .spreadsheet(let value):
+            return value.sheets.filter(\.isReadable).map { String($0.index) }.joined(separator: ",")
+        case .epub(let value):
+            var runs: [ClosedRange<Int>] = []
+            for chapter in value.selectableChapterNumbers.sorted() {
+                guard chapter > 0 else { return "" }
+                if let last = runs.last, chapter - last.upperBound <= 1 {
+                    runs[runs.count - 1] = last.lowerBound...chapter
+                } else {
+                    runs.append(chapter...chapter)
+                }
+            }
+            return (try? IndexSelection(ranges: runs))?.description ?? ""
+        default:
+            return positionCount > 0 ? "1-\(positionCount)" : ""
+        }
+    }
+
     public static func read(_ input: URL, cancellation: ConversionCancellationToken) throws -> Self {
         let converter = DocumentConverter()
         let format = try converter.detectFormat(at: input, cancellation: cancellation, processTimeout: 120)

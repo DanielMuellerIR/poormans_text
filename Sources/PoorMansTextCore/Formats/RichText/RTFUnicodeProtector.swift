@@ -1,5 +1,4 @@
 import Foundation
-import CoreFoundation
 
 /// Schützt Unicode und schriftabhängige ANSI-Codierungen vor Pandocs RTF-Leser.
 /// Nur die temporäre Eingabe erhält ASCII-Marker; im HTML werden daraus sichere
@@ -91,12 +90,8 @@ struct RTFUnicodeProtector {
                 let font = fonts[state.font ?? defaultFont]
                 let codepage =
                     font?.codepage ?? font?.charset.flatMap(RTFCodepage.fromCharset) ?? state.codepage
-                let encoding = CFStringConvertWindowsCodepageToEncoding(codepage)
-                guard encoding != kCFStringEncodingInvalidId,
-                    let text = String(
-                        data: raw,
-                        encoding: String.Encoding(
-                            rawValue: CFStringConvertEncodingToNSStringEncoding(encoding)))
+                guard let encoding = String.Encoding(codepage: codepage),
+                    let text = String(data: raw, encoding: encoding)
                 else {
                     throw fail("text in code page \(codepage) cannot be decoded")
                 }

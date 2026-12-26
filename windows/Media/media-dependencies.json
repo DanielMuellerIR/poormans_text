@@ -1,0 +1,1028 @@
+{
+  "schemaVersion": 1,
+  "architectures": {
+    "x64": [
+      {
+        "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8218/pdfium-win-x64.tgz",
+        "sha256": "b2618ee0062c49b784d42457f8ec9a7fa600f2068f3a3da29abed81966eae6ec",
+        "archive": "tar",
+        "files": {
+          "LICENSE": "Licenses/PDFium/LICENSE",
+          "bin/pdfium.dll": "pdfium.dll",
+          "licenses/abseil.txt": "Licenses/PDFium/licenses/abseil.txt",
+          "licenses/agg23.txt": "Licenses/PDFium/licenses/agg23.txt",
+          "licenses/brotli.txt": "Licenses/PDFium/licenses/brotli.txt",
+          "licenses/dragonbox-Apache2-LLVM.txt": "Licenses/PDFium/licenses/dragonbox-Apache2-LLVM.txt",
+          "licenses/dragonbox-Boost.txt": "Licenses/PDFium/licenses/dragonbox-Boost.txt",
+          "licenses/fast_float.txt": "Licenses/PDFium/licenses/fast_float.txt",
+          "licenses/freetype.txt": "Licenses/PDFium/licenses/freetype.txt",
+          "licenses/harfbuzz.txt": "Licenses/PDFium/licenses/harfbuzz.txt",
+          "licenses/highway.txt": "Licenses/PDFium/licenses/highway.txt",
+          "licenses/icu.txt": "Licenses/PDFium/licenses/icu.txt",
+          "licenses/lcms.txt": "Licenses/PDFium/licenses/lcms.txt",
+          "licenses/libjpeg_turbo.ijg": "Licenses/PDFium/licenses/libjpeg_turbo.ijg",
+          "licenses/libjpeg_turbo.md": "Licenses/PDFium/licenses/libjpeg_turbo.md",
+          "licenses/libopenjpeg.txt": "Licenses/PDFium/licenses/libopenjpeg.txt",
+          "licenses/libyuv.txt": "Licenses/PDFium/licenses/libyuv.txt",
+          "licenses/llvm-libc.txt": "Licenses/PDFium/licenses/llvm-libc.txt",
+          "licenses/pdfium.txt": "Licenses/PDFium/licenses/pdfium.txt",
+          "licenses/rust-library.html": "Licenses/PDFium/licenses/rust-library.html",
+          "licenses/simdutf.txt": "Licenses/PDFium/licenses/simdutf.txt",
+          "licenses/zlib.txt": "Licenses/PDFium/licenses/zlib.txt"
+        },
+        "source": "https://pdfium.googlesource.com/pdfium/+/refs/heads/chromium/8218"
+      },
+      {
+        "url": "https://github.com/qpdf/qpdf/releases/download/v12.4.4/qpdf-12.4.4-msvc64.zip",
+        "sha256": "1923ff288877af3ed67dcf3cfa2ef17eebb7e7b230f6775beeb2aa85dbd6cdad",
+        "archive": "zip",
+        "files": {
+          "qpdf-12.4.4-msvc64/bin/msvcp140.dll": "msvcp140.dll",
+          "qpdf-12.4.4-msvc64/bin/qpdf.exe": "qpdf.exe",
+          "qpdf-12.4.4-msvc64/bin/qpdf30.dll": "qpdf30.dll",
+          "qpdf-12.4.4-msvc64/bin/vcruntime140.dll": "vcruntime140.dll",
+          "qpdf-12.4.4-msvc64/bin/vcruntime140_1.dll": "vcruntime140_1.dll",
+          "qpdf-12.4.4-msvc64/share/doc/qpdf/manual-html/_sources/license.rst.txt": "Licenses/qpdf/license.rst.txt"
+        },
+        "source": "https://github.com/qpdf/qpdf/releases/tag/v12.4.4"
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-brotli-1.2.1-2-any.pkg.tar.zst",
+        "sha256": "bbb3902c8d814bb32e8dee71859ec8742f74ed94ef3e8d2da23518caf329e168",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libbrotlicommon.dll": "libbrotlicommon.dll",
+          "ucrt64/bin/libbrotlidec.dll": "libbrotlidec.dll",
+          "ucrt64/share/licenses/brotli/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-brotli/brotli/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-brotli-1.2.1-2.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-bzip2-1.0.8-4-any.pkg.tar.zst",
+        "sha256": "f03a2174034ddd2d96cecd34f617c5f8e2ef86c812b8d2bb3b8875257f2c8bfa",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libbz2-1.dll": "libbz2-1.dll",
+          "ucrt64/share/licenses/bzip2/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-bzip2/bzip2/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-bzip2-1.0.8-4.src.tar.zst",
+        "license": [
+          "custom"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-curl-8.24.0-1-any.pkg.tar.zst",
+        "sha256": "e0d2d2a3b89cc3b61e7fd19199ba22fd0754279058fc35fb20ac5a73c515f653",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libcurl-4.dll": "libcurl-4.dll",
+          "ucrt64/share/licenses/curl/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-curl/curl/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-curl-8.24.0-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst",
+        "sha256": "ba693dda4ac375af76ce481ff3a6e7481286546cc7dc6d56c7021dae34084157",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libintl-8.dll": "libintl-8.dll",
+          "ucrt64/share/licenses/gettext-runtime/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-gettext-runtime/gettext-runtime/COPYING",
+          "ucrt64/share/licenses/gettext-runtime/intl/COPYING.LIB": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-gettext-runtime/gettext-runtime/intl/COPYING.LIB",
+          "ucrt64/share/licenses/gettext-runtime/libasprintf/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-gettext-runtime/gettext-runtime/libasprintf/COPYING",
+          "ucrt64/share/licenses/gettext-runtime/libasprintf/COPYING.LIB": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-gettext-runtime/gettext-runtime/libasprintf/COPYING.LIB"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-gettext-1.0-1.src.tar.zst",
+        "license": [
+          "spdx:GPL-3.0-or-later AND LGPL-2.1-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-giflib-6.1.3-2-any.pkg.tar.zst",
+        "sha256": "13454826342505ddff8f38e2646bb1ce70ad3356778a8a0142815e6e4ac2ec4e",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libgif-7.dll": "libgif-7.dll"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-giflib-6.1.3-2.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-jbigkit-2.2-1-any.pkg.tar.zst",
+        "sha256": "19cca297cc393036972d6cef1c42e63271241a3334df4e573c980f05b2a825ad",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libjbig-0.dll": "libjbig-0.dll",
+          "ucrt64/share/licenses/jbigkit/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-jbigkit/jbigkit/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-jbigkit-2.2-1.src.tar.zst",
+        "license": [
+          "spdx:GPL-2.0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-leptonica-1.87.0-2-any.pkg.tar.zst",
+        "sha256": "2bdd380afc8d0eadb510224b470f1d7655990d34de67dffd3f1d85298008c16d",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libleptonica-6.dll": "libleptonica-6.dll",
+          "ucrt64/share/licenses/leptonica/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-leptonica/leptonica/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-leptonica-1.87.0-2.src.tar.zst",
+        "license": [
+          "spdx:BSD-2-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-lerc-4.3.1-1-any.pkg.tar.zst",
+        "sha256": "80336f65b73bf6eaa3e84581dc1ddfce8b6bdba2f53031c128bb764501bf9ed0",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libLerc.dll": "libLerc.dll",
+          "ucrt64/share/licenses/lerc/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-lerc/lerc/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-lerc-4.3.1-1.src.tar.zst",
+        "license": [
+          "spdx:Apache-2.0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libarchive-3.8.12-1-any.pkg.tar.zst",
+        "sha256": "5392691337c2073d5d06f6180b492b5f184c93e07ea201ecdda0ef87911e68db",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libarchive-13.dll": "libarchive-13.dll",
+          "ucrt64/share/licenses/libarchive/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libarchive/libarchive/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libarchive-3.8.12-1.src.tar.zst",
+        "license": [
+          "spdx:BSD-2-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libb2-0.98.1-3-any.pkg.tar.zst",
+        "sha256": "dfb554635119d3c46adb00c9d0c589bb38d1cb0781b10ecf31de07ce388bd0c0",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libb2-1.dll": "libb2-1.dll",
+          "ucrt64/share/licenses/libb2/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libb2/libb2/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libb2-0.98.1-3.src.tar.zst",
+        "license": [
+          "custom:CC0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libdeflate-1.27-1-any.pkg.tar.zst",
+        "sha256": "eb22af2c0fa5c4873073fbc5f3741cc153a494d9e39fbadf33f0d8983f69bbe4",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libdeflate.dll": "libdeflate.dll",
+          "ucrt64/share/licenses/libdeflate/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libdeflate/libdeflate/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libdeflate-1.27-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libgcc-16.2.0-8-any.pkg.tar.zst",
+        "sha256": "433e7e569d38ceae215c996aa60ed3c0a554c83e021799d942895ab2bf47f517",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libgcc_s_seh-1.dll": "libgcc_s_seh-1.dll",
+          "ucrt64/share/licenses/libgcc/COPYING.RUNTIME": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libgcc/libgcc/COPYING.RUNTIME",
+          "ucrt64/share/licenses/libgcc/COPYING3": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libgcc/libgcc/COPYING3"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-8.src.tar.zst",
+        "license": [
+          "spdx:GPL-3.0-or-later WITH GCC-exception-3.1 AND GFDL-1.3-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libgomp-16.2.0-8-any.pkg.tar.zst",
+        "sha256": "6b0b0fd93348bdfcb2d297599751c9f196fe620d95bfb784f7b45d4168fc9a3b",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libgomp-1.dll": "libgomp-1.dll",
+          "ucrt64/share/licenses/libgomp/COPYING.RUNTIME": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libgomp/libgomp/COPYING.RUNTIME",
+          "ucrt64/share/licenses/libgomp/COPYING3": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libgomp/libgomp/COPYING3"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-8.src.tar.zst",
+        "license": [
+          "spdx:GPL-3.0-or-later WITH GCC-exception-3.1 AND GFDL-1.3-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst",
+        "sha256": "8a45dc317a285a036bddd79e01505d67b79e44ff49fc3f6e7177a5ea98d098cf",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libiconv-2.dll": "libiconv-2.dll",
+          "ucrt64/share/licenses/libiconv/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libiconv/libiconv/COPYING",
+          "ucrt64/share/licenses/libiconv/COPYING.LIB": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libiconv/libiconv/COPYING.LIB",
+          "ucrt64/share/licenses/libiconv/README": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libiconv/libiconv/README",
+          "ucrt64/share/licenses/libiconv/libcharset/COPYING.LIB": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libiconv/libiconv/libcharset/COPYING.LIB"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst",
+        "license": [
+          "spdx:LGPL-2.1-or-later",
+          "documentation:spdx:GPL-3.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libidn2-2.3.8-5-any.pkg.tar.zst",
+        "sha256": "64d0be239a20c841919f5f3d085c77cb9c631e4ecbfcfb14ba7ca668b5026ebc",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libidn2-0.dll": "libidn2-0.dll"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst",
+        "license": [
+          "spdx:GPL-2.0-or-later",
+          "spdx:LGPL-3.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libjpeg-turbo-3.2.2-1-any.pkg.tar.zst",
+        "sha256": "9506260ab33fe5dcee87ae6832d8308f5978863ca968a2fdc6f8c5ceec434953",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libjpeg-8.dll": "libjpeg-8.dll",
+          "ucrt64/share/licenses/libjpeg-turbo/LICENSE.md": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libjpeg-turbo/libjpeg-turbo/LICENSE.md",
+          "ucrt64/share/licenses/libjpeg-turbo/README.ijg": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libjpeg-turbo/libjpeg-turbo/README.ijg",
+          "ucrt64/share/licenses/libjpeg-turbo/README.md": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libjpeg-turbo/libjpeg-turbo/README.md",
+          "ucrt64/share/licenses/libjpeg-turbo/simd/jsimdext.inc": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libjpeg-turbo/libjpeg-turbo/simd/jsimdext.inc"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libjpeg-turbo-3.2.2-1.src.tar.zst",
+        "license": [
+          "custom:BSD-like"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libpng-1.6.59-2-any.pkg.tar.zst",
+        "sha256": "6cc296f5029220e1a226c4bc50294212b20ab8fcabeb00b5a002667f4a882edc",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libpng16-16.dll": "libpng16-16.dll",
+          "ucrt64/share/licenses/libpng/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libpng/libpng/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libpng-1.6.59-2.src.tar.zst",
+        "license": [
+          "custom"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libpsl-0.23.3-1-any.pkg.tar.zst",
+        "sha256": "3e7ff095afb0443626e3b8496d78431429675c6af683c3610268a92600ad5b22",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libpsl-5.dll": "libpsl-5.dll",
+          "ucrt64/share/licenses/libpsl/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libpsl/libpsl/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libpsl-0.23.3-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libssh2-1.11.1-4-any.pkg.tar.zst",
+        "sha256": "ee2cff90a12579e42cc3fd1362097f46b32b1f61b19a9137c70d4afe0251f3a9",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libssh2-1.dll": "libssh2-1.dll",
+          "ucrt64/share/licenses/libssh2/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libssh2/libssh2/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libssh2-1.11.1-4.src.tar.zst",
+        "license": [
+          "spdx:BSD-3-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libstdc++-16.2.0-8-any.pkg.tar.zst",
+        "sha256": "6da2ca3989e0f9c35ba9e7caad102a4d616d579985c68dd0f03169c950a524af",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libstdc++-6.dll": "libstdc++-6.dll",
+          "ucrt64/share/licenses/libstdc++/COPYING.RUNTIME": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libstdc++/libstdc++/COPYING.RUNTIME",
+          "ucrt64/share/licenses/libstdc++/COPYING3": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libstdc++/libstdc++/COPYING3"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-8.src.tar.zst",
+        "license": [
+          "spdx:GPL-3.0-or-later WITH GCC-exception-3.1 AND GFDL-1.3-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libtiff-4.7.2-2-any.pkg.tar.zst",
+        "sha256": "258e08a91e6b1703d41730ffe6080c2a40968fe90896b45716c1b41042775076",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libtiff-6.dll": "libtiff-6.dll",
+          "ucrt64/share/licenses/libtiff/LICENSE.md": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libtiff/libtiff/LICENSE.md"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libtiff-4.7.2-2.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libunistring-1.5-1-any.pkg.tar.zst",
+        "sha256": "4e95c884bba699a77973645ea39a106708c68011e40d793088a72e58ebbc25f5",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libunistring-5.dll": "libunistring-5.dll",
+          "ucrt64/share/licenses/libunistring/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libunistring/libunistring/LICENSE",
+          "ucrt64/share/licenses/libunistring/LICENSE.LIB": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libunistring/libunistring/LICENSE.LIB"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libunistring-1.5-1.src.tar.zst",
+        "license": [
+          "spdx:LGPL-3.0-or-later OR GPL-3.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libwebp-1.6.0-1-any.pkg.tar.zst",
+        "sha256": "34ff8396c403d484c8777ad49ad0fc06dfb94fadf6f14bcf84d50c45bc6fd17e",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libsharpyuv-0.dll": "libsharpyuv-0.dll",
+          "ucrt64/bin/libwebp-7.dll": "libwebp-7.dll",
+          "ucrt64/bin/libwebpmux-3.dll": "libwebpmux-3.dll",
+          "ucrt64/share/licenses/libwebp/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libwebp/libwebp/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libwebp-1.6.0-1.src.tar.zst",
+        "license": [
+          "spdx:BSD-3-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst",
+        "sha256": "521ff237e112e56378d0a29457e88dabdccc1d8d1718d26cd813ab22e25ea875",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libwinpthread-1.dll": "libwinpthread-1.dll",
+          "ucrt64/share/licenses/libwinpthread/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-libwinpthread/libwinpthread/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r777.g38da246f8-2.src.tar.zst",
+        "license": [
+          "spdx:MIT AND BSD-3-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-lz4-1.11.1-3-any.pkg.tar.zst",
+        "sha256": "0ecc9880b20cf7a1d82bf079a1b4272d9093abfa1a40a299cef4dd9bcf364d4e",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/liblz4.dll": "liblz4.dll",
+          "ucrt64/share/licenses/lz4/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-lz4/lz4/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-lz4-1.11.1-3.src.tar.zst",
+        "license": [
+          "spdx:BSD-2-Clause AND GPL-2.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-nghttp2-1.72.0-1-any.pkg.tar.zst",
+        "sha256": "040113a6fde57ce4f5891f5c7c1d96cca3df4576e6d6d3f285949e328c460ebc",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libnghttp2-14.dll": "libnghttp2-14.dll",
+          "ucrt64/share/licenses/nghttp2/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-nghttp2/nghttp2/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-nghttp2-1.72.0-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-nghttp3-1.20.0-1-any.pkg.tar.zst",
+        "sha256": "b90c9c0b7c61499dd45170d77d78be32919754b44dc7cd21c4e3ac310cab0e41",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libnghttp3-9.dll": "libnghttp3-9.dll",
+          "ucrt64/share/licenses/nghttp3/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-nghttp3/nghttp3/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-nghttp3-1.20.0-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-ngtcp2-1.27.0-1-any.pkg.tar.zst",
+        "sha256": "8352209adf87aa4f4c27166c1c9061798274d2ed6347a2b8463e2ddecfda5f80",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libngtcp2-16.dll": "libngtcp2-16.dll",
+          "ucrt64/bin/libngtcp2_crypto_ossl-0.dll": "libngtcp2_crypto_ossl-0.dll",
+          "ucrt64/share/licenses/ngtcp2/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-ngtcp2/ngtcp2/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-ngtcp2-1.27.0-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-openjpeg2-2.5.4-2-any.pkg.tar.zst",
+        "sha256": "2a4c148052b6f8e47abe5e98b29fd8942e2e3c17722ff00f172b1630897a10b9",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libopenjp2-7.dll": "libopenjp2-7.dll",
+          "ucrt64/share/licenses/openjpeg/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-openjpeg2/openjpeg/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-openjpeg2-2.5.4-2.src.tar.zst",
+        "license": [
+          "spdx:BSD-2-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-openssl-4.1.1-3-any.pkg.tar.zst",
+        "sha256": "1359ca71bb15cabd8104a0421eaf88af72e3fbaec56c8789fcb28678908e9a12",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libcrypto-4-x64.dll": "libcrypto-4-x64.dll",
+          "ucrt64/bin/libssl-4-x64.dll": "libssl-4-x64.dll",
+          "ucrt64/share/licenses/openssl/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-openssl/openssl/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-openssl-4.1.1-3.src.tar.zst",
+        "license": [
+          "spdx:Apache-2.0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-tesseract-ocr-5.5.6-1-any.pkg.tar.zst",
+        "sha256": "7033fa2a3a62c08d3e2a74257e78a84b28cb9ad58af8b4d06c9cccac0cb5647c",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libtesseract-5.5.dll": "libtesseract-5.5.dll",
+          "ucrt64/bin/tesseract.exe": "tesseract.exe",
+          "ucrt64/share/licenses/tesseract-ocr/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-tesseract-ocr/tesseract-ocr/LICENSE",
+          "ucrt64/share/tessdata/configs/tsv": "tessdata/configs/tsv"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-tesseract-ocr-5.5.6-1.src.tar.zst",
+        "license": [
+          "spdx:Apache-2.0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-xz-5.8.5-1-any.pkg.tar.zst",
+        "sha256": "7e4c5483916e2e8419c0804a570ddc1cf1e437f4ec88e245d8c4ebad8e30102d",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/liblzma-5.dll": "liblzma-5.dll",
+          "ucrt64/share/licenses/xz/COPYING": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-xz/xz/COPYING",
+          "ucrt64/share/licenses/xz/COPYING.0BSD": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-xz/xz/COPYING.0BSD",
+          "ucrt64/share/licenses/xz/COPYING.GPLv2": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-xz/xz/COPYING.GPLv2",
+          "ucrt64/share/licenses/xz/COPYING.GPLv3": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-xz/xz/COPYING.GPLv3",
+          "ucrt64/share/licenses/xz/COPYING.LGPLv2.1": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-xz/xz/COPYING.LGPLv2.1"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-xz-5.8.5-1.src.tar.zst",
+        "license": [
+          "spdx:0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-zlib-1.4-3-any.pkg.tar.zst",
+        "sha256": "6fdf77245cf360cb487e5494178092fc6108fdc6271f8c058af84cf679be9356",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libz-1.dll": "libz-1.dll",
+          "ucrt64/bin/zlib1.dll": "zlib1.dll",
+          "ucrt64/share/licenses/zlib/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-zlib/zlib/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-zlib-1.4-3.src.tar.zst",
+        "license": [
+          "spdx:Zlib"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-zstd-1.6.0-1-any.pkg.tar.zst",
+        "sha256": "d3595d9ea9f2f8dc40c497c7386a4a666479833d9b46cc3a4ea8b70cf524e0e5",
+        "archive": "zstd",
+        "files": {
+          "ucrt64/bin/libzstd.dll": "libzstd.dll",
+          "ucrt64/share/licenses/zstd/LICENSE": "Licenses/MSYS2/mingw-w64-ucrt-x86_64-zstd/zstd/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-zstd-1.6.0-1.src.tar.zst",
+        "license": [
+          "spdx:BSD-3-Clause OR GPL-2.0-or-later"
+        ]
+      }
+    ],
+    "arm64": [
+      {
+        "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8218/pdfium-win-arm64.tgz",
+        "sha256": "72514821b33ee659bbd7715ccfdd8764130045255a3220bf3081b2181d9a16de",
+        "archive": "tar",
+        "files": {
+          "LICENSE": "Licenses/PDFium/LICENSE",
+          "bin/pdfium.dll": "pdfium.dll",
+          "licenses/abseil.txt": "Licenses/PDFium/licenses/abseil.txt",
+          "licenses/agg23.txt": "Licenses/PDFium/licenses/agg23.txt",
+          "licenses/brotli.txt": "Licenses/PDFium/licenses/brotli.txt",
+          "licenses/dragonbox-Apache2-LLVM.txt": "Licenses/PDFium/licenses/dragonbox-Apache2-LLVM.txt",
+          "licenses/dragonbox-Boost.txt": "Licenses/PDFium/licenses/dragonbox-Boost.txt",
+          "licenses/fast_float.txt": "Licenses/PDFium/licenses/fast_float.txt",
+          "licenses/freetype.txt": "Licenses/PDFium/licenses/freetype.txt",
+          "licenses/harfbuzz.txt": "Licenses/PDFium/licenses/harfbuzz.txt",
+          "licenses/highway.txt": "Licenses/PDFium/licenses/highway.txt",
+          "licenses/icu.txt": "Licenses/PDFium/licenses/icu.txt",
+          "licenses/lcms.txt": "Licenses/PDFium/licenses/lcms.txt",
+          "licenses/libjpeg_turbo.ijg": "Licenses/PDFium/licenses/libjpeg_turbo.ijg",
+          "licenses/libjpeg_turbo.md": "Licenses/PDFium/licenses/libjpeg_turbo.md",
+          "licenses/libopenjpeg.txt": "Licenses/PDFium/licenses/libopenjpeg.txt",
+          "licenses/libyuv.txt": "Licenses/PDFium/licenses/libyuv.txt",
+          "licenses/llvm-libc.txt": "Licenses/PDFium/licenses/llvm-libc.txt",
+          "licenses/pdfium.txt": "Licenses/PDFium/licenses/pdfium.txt",
+          "licenses/rust-library.html": "Licenses/PDFium/licenses/rust-library.html",
+          "licenses/simdutf.txt": "Licenses/PDFium/licenses/simdutf.txt",
+          "licenses/zlib.txt": "Licenses/PDFium/licenses/zlib.txt"
+        },
+        "source": "https://pdfium.googlesource.com/pdfium/+/refs/heads/chromium/8218"
+      },
+      {
+        "url": "https://github.com/qpdf/qpdf/releases/download/v12.4.4/qpdf-12.4.4-msvc-arm64.zip",
+        "sha256": "8352ba7b6769ffdeadb8750b32d7e4a40003a92f4d88df995a4d8aaf92937ca0",
+        "archive": "zip",
+        "files": {
+          "qpdf-12.4.4-msvc-arm64/bin/msvcp140.dll": "msvcp140.dll",
+          "qpdf-12.4.4-msvc-arm64/bin/qpdf.exe": "qpdf.exe",
+          "qpdf-12.4.4-msvc-arm64/bin/qpdf30.dll": "qpdf30.dll",
+          "qpdf-12.4.4-msvc-arm64/bin/vcruntime140.dll": "vcruntime140.dll",
+          "qpdf-12.4.4-msvc-arm64/share/doc/qpdf/manual-html/_sources/license.rst.txt": "Licenses/qpdf/license.rst.txt"
+        },
+        "source": "https://github.com/qpdf/qpdf/releases/tag/v12.4.4"
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-brotli-1.2.1-2-any.pkg.tar.zst",
+        "sha256": "c79685fa6fd54c940bbcc4572e7ca230b616002849a84b8fc5325f5eb3e85b8e",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libbrotlicommon.dll": "libbrotlicommon.dll",
+          "clangarm64/bin/libbrotlidec.dll": "libbrotlidec.dll",
+          "clangarm64/share/licenses/brotli/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-brotli/brotli/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-brotli-1.2.1-2.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-bzip2-1.0.8-4-any.pkg.tar.zst",
+        "sha256": "0e684014d7ad49bffe845b33e5bd34944497bbfbed411fe485174b823379d664",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libbz2-1.dll": "libbz2-1.dll",
+          "clangarm64/share/licenses/bzip2/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-bzip2/bzip2/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-bzip2-1.0.8-4.src.tar.zst",
+        "license": [
+          "custom"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-curl-8.24.0-1-any.pkg.tar.zst",
+        "sha256": "253beff4ef9aeaab97e7812cceb2fd3618d3d4fc146e3df2494d5352f8151a51",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libcurl-4.dll": "libcurl-4.dll",
+          "clangarm64/share/licenses/curl/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-curl/curl/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-curl-8.24.0-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-gettext-runtime-1.0-1-any.pkg.tar.zst",
+        "sha256": "b5364a7c78cc4b73273a4a28e07e3c6d9cc8ec0ce269527409d944ab1c8f5a70",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libintl-8.dll": "libintl-8.dll",
+          "clangarm64/share/licenses/gettext-runtime/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-gettext-runtime/gettext-runtime/COPYING",
+          "clangarm64/share/licenses/gettext-runtime/intl/COPYING.LIB": "Licenses/MSYS2/mingw-w64-clang-aarch64-gettext-runtime/gettext-runtime/intl/COPYING.LIB",
+          "clangarm64/share/licenses/gettext-runtime/libasprintf/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-gettext-runtime/gettext-runtime/libasprintf/COPYING",
+          "clangarm64/share/licenses/gettext-runtime/libasprintf/COPYING.LIB": "Licenses/MSYS2/mingw-w64-clang-aarch64-gettext-runtime/gettext-runtime/libasprintf/COPYING.LIB"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-gettext-1.0-1.src.tar.zst",
+        "license": [
+          "spdx:GPL-3.0-or-later AND LGPL-2.1-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-giflib-6.1.3-2-any.pkg.tar.zst",
+        "sha256": "5c0bb3a3dc23117490f44c151ee7f3f07cd6e9faebf1365c6ca7129004e86a13",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libgif-7.dll": "libgif-7.dll"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-giflib-6.1.3-2.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-jbigkit-2.2-1-any.pkg.tar.zst",
+        "sha256": "bb3ca523eebff2eeb4d3347227d833963446eab659649054498593f656a5d37d",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libjbig-0.dll": "libjbig-0.dll",
+          "clangarm64/share/licenses/jbigkit/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-jbigkit/jbigkit/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-jbigkit-2.2-1.src.tar.zst",
+        "license": [
+          "spdx:GPL-2.0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-leptonica-1.87.0-2-any.pkg.tar.zst",
+        "sha256": "0f90772e9311269ca15f0211262a09c817c8cd47e0a55b9a7b9de7ecffb1e408",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libleptonica-6.dll": "libleptonica-6.dll",
+          "clangarm64/share/licenses/leptonica/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-leptonica/leptonica/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-leptonica-1.87.0-2.src.tar.zst",
+        "license": [
+          "spdx:BSD-2-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-lerc-4.3.1-1-any.pkg.tar.zst",
+        "sha256": "7d70ad049ff842a41928f22f28fa1bdbc16d8e1e7e4cb357bf33c17be248b2b3",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libLerc.dll": "libLerc.dll",
+          "clangarm64/share/licenses/lerc/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-lerc/lerc/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-lerc-4.3.1-1.src.tar.zst",
+        "license": [
+          "spdx:Apache-2.0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libarchive-3.8.12-1-any.pkg.tar.zst",
+        "sha256": "5d991c5e048be2f5b954ad7619c385ab6f0698317144c9e7e51698f5cba11059",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libarchive-13.dll": "libarchive-13.dll",
+          "clangarm64/share/licenses/libarchive/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-libarchive/libarchive/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libarchive-3.8.12-1.src.tar.zst",
+        "license": [
+          "spdx:BSD-2-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libb2-0.98.1-3-any.pkg.tar.zst",
+        "sha256": "8e2f1a6a3d8a53d1b6fdcb2d9df090c3c162aa1f36084b4f023d4315c52ea545",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libb2-1.dll": "libb2-1.dll",
+          "clangarm64/share/licenses/libb2/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-libb2/libb2/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libb2-0.98.1-3.src.tar.zst",
+        "license": [
+          "custom:CC0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libc++-runtime-23.1.8-1-any.pkg.tar.zst",
+        "sha256": "93dea03dc2b424653b34462dea5039a5de011947cdf51fc51140aa9353f5cc5a",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libc++.dll": "libc++.dll",
+          "clangarm64/share/licenses/libc++-runtime/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-libc++-runtime/libc++-runtime/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libc++-23.1.8-1.src.tar.zst",
+        "license": [
+          "spdx:Apache-2.0 WITH LLVM-exception"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libdeflate-1.27-1-any.pkg.tar.zst",
+        "sha256": "35fb0d1a71c33190cdc49ef8e2d061573b360943881dbd2e3c9618a05a521732",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libdeflate.dll": "libdeflate.dll",
+          "clangarm64/share/licenses/libdeflate/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-libdeflate/libdeflate/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libdeflate-1.27-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libiconv-1.19.1-1-any.pkg.tar.zst",
+        "sha256": "71091b7681d3e94820422793a8c23b612d52b1a858615d95acbb389cd3dd7206",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libiconv-2.dll": "libiconv-2.dll",
+          "clangarm64/share/licenses/libiconv/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-libiconv/libiconv/COPYING",
+          "clangarm64/share/licenses/libiconv/COPYING.LIB": "Licenses/MSYS2/mingw-w64-clang-aarch64-libiconv/libiconv/COPYING.LIB",
+          "clangarm64/share/licenses/libiconv/README": "Licenses/MSYS2/mingw-w64-clang-aarch64-libiconv/libiconv/README",
+          "clangarm64/share/licenses/libiconv/libcharset/COPYING.LIB": "Licenses/MSYS2/mingw-w64-clang-aarch64-libiconv/libiconv/libcharset/COPYING.LIB"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst",
+        "license": [
+          "spdx:LGPL-2.1-or-later",
+          "documentation:spdx:GPL-3.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libidn2-2.3.8-5-any.pkg.tar.zst",
+        "sha256": "e6303b7156941254669f237060c90651253b66d0b5ca83bf90a6bd56ffcee2ce",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libidn2-0.dll": "libidn2-0.dll"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst",
+        "license": [
+          "spdx:GPL-2.0-or-later",
+          "spdx:LGPL-3.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libjpeg-turbo-3.2.2-1-any.pkg.tar.zst",
+        "sha256": "dd0dbede17f95c9ea2053361f3be935e16f6bead967a4526211e9b891ebd4cd5",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libjpeg-8.dll": "libjpeg-8.dll",
+          "clangarm64/share/licenses/libjpeg-turbo/LICENSE.md": "Licenses/MSYS2/mingw-w64-clang-aarch64-libjpeg-turbo/libjpeg-turbo/LICENSE.md",
+          "clangarm64/share/licenses/libjpeg-turbo/README.ijg": "Licenses/MSYS2/mingw-w64-clang-aarch64-libjpeg-turbo/libjpeg-turbo/README.ijg",
+          "clangarm64/share/licenses/libjpeg-turbo/README.md": "Licenses/MSYS2/mingw-w64-clang-aarch64-libjpeg-turbo/libjpeg-turbo/README.md",
+          "clangarm64/share/licenses/libjpeg-turbo/simd/jsimdext.inc": "Licenses/MSYS2/mingw-w64-clang-aarch64-libjpeg-turbo/libjpeg-turbo/simd/jsimdext.inc"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libjpeg-turbo-3.2.2-1.src.tar.zst",
+        "license": [
+          "custom:BSD-like"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libpng-1.6.59-2-any.pkg.tar.zst",
+        "sha256": "26ff96c6f1878b7393fa6de82b1ea7a4b9d57e355b1906e60d7cbc68b4cb918b",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libpng16-16.dll": "libpng16-16.dll",
+          "clangarm64/share/licenses/libpng/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-libpng/libpng/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libpng-1.6.59-2.src.tar.zst",
+        "license": [
+          "custom"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libpsl-0.23.3-1-any.pkg.tar.zst",
+        "sha256": "7b50cb6ad940a7c302454a0cdbbf43758465e212f3aee2eef5e8bee3e4e715dc",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libpsl-5.dll": "libpsl-5.dll",
+          "clangarm64/share/licenses/libpsl/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-libpsl/libpsl/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libpsl-0.23.3-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libssh2-1.11.1-4-any.pkg.tar.zst",
+        "sha256": "7e1612cfc18bea449cd63f385533cf324839cc2042714515b3d6cc8e0d1b8c3c",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libssh2-1.dll": "libssh2-1.dll",
+          "clangarm64/share/licenses/libssh2/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-libssh2/libssh2/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libssh2-1.11.1-4.src.tar.zst",
+        "license": [
+          "spdx:BSD-3-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libtiff-4.7.2-2-any.pkg.tar.zst",
+        "sha256": "8abf454be55c847ae40c9943cd0858dd4e0d301da7a02e39ed94dc882b74bdbd",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libtiff-6.dll": "libtiff-6.dll",
+          "clangarm64/share/licenses/libtiff/LICENSE.md": "Licenses/MSYS2/mingw-w64-clang-aarch64-libtiff/libtiff/LICENSE.md"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libtiff-4.7.2-2.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libunistring-1.5-1-any.pkg.tar.zst",
+        "sha256": "d6baddb5f46f20799d13746b43aaebba53cd36fb817fd24bc459635b1b0eea21",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libunistring-5.dll": "libunistring-5.dll",
+          "clangarm64/share/licenses/libunistring/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-libunistring/libunistring/LICENSE",
+          "clangarm64/share/licenses/libunistring/LICENSE.LIB": "Licenses/MSYS2/mingw-w64-clang-aarch64-libunistring/libunistring/LICENSE.LIB"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libunistring-1.5-1.src.tar.zst",
+        "license": [
+          "spdx:LGPL-3.0-or-later OR GPL-3.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libwebp-1.6.0-1-any.pkg.tar.zst",
+        "sha256": "f3be91d8a5c290828c69ad867216229b85c2aafc489807abe9a6bda7f7ffd1cb",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libsharpyuv-0.dll": "libsharpyuv-0.dll",
+          "clangarm64/bin/libwebp-7.dll": "libwebp-7.dll",
+          "clangarm64/bin/libwebpmux-3.dll": "libwebpmux-3.dll",
+          "clangarm64/share/licenses/libwebp/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-libwebp/libwebp/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-libwebp-1.6.0-1.src.tar.zst",
+        "license": [
+          "spdx:BSD-3-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-llvm-openmp-23.1.8-1-any.pkg.tar.zst",
+        "sha256": "d43ecfd28ab0d21205415db2eaa66d48be29bbba24bc7026a041e7a0aa2a8d5f",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libomp.dll": "libomp.dll",
+          "clangarm64/share/licenses/openmp/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-llvm-openmp/openmp/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-llvm-openmp-23.1.8-1.src.tar.zst",
+        "license": [
+          "spdx:Apache-2.0 WITH LLVM-exception"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-lz4-1.11.1-3-any.pkg.tar.zst",
+        "sha256": "2de8f48d38dd3fcb8bd89ce3f585a18ef464277a5db899142184202f1320488f",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/liblz4.dll": "liblz4.dll",
+          "clangarm64/share/licenses/lz4/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-lz4/lz4/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-lz4-1.11.1-3.src.tar.zst",
+        "license": [
+          "spdx:BSD-2-Clause AND GPL-2.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-nghttp2-1.72.0-1-any.pkg.tar.zst",
+        "sha256": "1b50ff2b7fc9bf92205098e6705a0f521ed92f7eaba2c9e9b674fabf340ab08f",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libnghttp2-14.dll": "libnghttp2-14.dll",
+          "clangarm64/share/licenses/nghttp2/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-nghttp2/nghttp2/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-nghttp2-1.72.0-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-nghttp3-1.20.0-1-any.pkg.tar.zst",
+        "sha256": "dde0b957cc49d2694e54f0eabae78c2269e609db52e03d570ddb3c3457339fed",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libnghttp3-9.dll": "libnghttp3-9.dll",
+          "clangarm64/share/licenses/nghttp3/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-nghttp3/nghttp3/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-nghttp3-1.20.0-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-ngtcp2-1.27.0-1-any.pkg.tar.zst",
+        "sha256": "bfdc7fc3daa371c26b8f5e4b0f530ef02aabb947ea22b5776725dde1388205e9",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libngtcp2-16.dll": "libngtcp2-16.dll",
+          "clangarm64/bin/libngtcp2_crypto_ossl-0.dll": "libngtcp2_crypto_ossl-0.dll",
+          "clangarm64/share/licenses/ngtcp2/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-ngtcp2/ngtcp2/COPYING"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-ngtcp2-1.27.0-1.src.tar.zst",
+        "license": [
+          "spdx:MIT"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-openjpeg2-2.5.4-2-any.pkg.tar.zst",
+        "sha256": "b0a754d1fa8df785741f012259e4044d17de13791e7d2224f1fd79ecb6f78842",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libopenjp2-7.dll": "libopenjp2-7.dll",
+          "clangarm64/share/licenses/openjpeg/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-openjpeg2/openjpeg/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-openjpeg2-2.5.4-2.src.tar.zst",
+        "license": [
+          "spdx:BSD-2-Clause"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-openssl-4.1.1-3-any.pkg.tar.zst",
+        "sha256": "056c745a05e2fbe5d7148de165a33bdeb23440c6e5cd32d6036d3be3b83fb560",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libcrypto-4-arm64.dll": "libcrypto-4-arm64.dll",
+          "clangarm64/bin/libssl-4-arm64.dll": "libssl-4-arm64.dll",
+          "clangarm64/share/licenses/openssl/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-openssl/openssl/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-openssl-4.1.1-3.src.tar.zst",
+        "license": [
+          "spdx:Apache-2.0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-tesseract-ocr-5.5.6-1-any.pkg.tar.zst",
+        "sha256": "3e0f88b094f0e7f54532b5913deada3d304c31e6de12a67c792a1ced2c354aa2",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libtesseract-5.5.dll": "libtesseract-5.5.dll",
+          "clangarm64/bin/tesseract.exe": "tesseract.exe",
+          "clangarm64/share/licenses/tesseract-ocr/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-tesseract-ocr/tesseract-ocr/LICENSE",
+          "clangarm64/share/tessdata/configs/tsv": "tessdata/configs/tsv"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-tesseract-ocr-5.5.6-1.src.tar.zst",
+        "license": [
+          "spdx:Apache-2.0"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-xz-5.8.5-1-any.pkg.tar.zst",
+        "sha256": "7cde7858b75f479d4aab9d0134456d9f308f72841e3ae01717ab43370afed9f5",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/liblzma-5.dll": "liblzma-5.dll",
+          "clangarm64/share/licenses/xz/COPYING": "Licenses/MSYS2/mingw-w64-clang-aarch64-xz/xz/COPYING",
+          "clangarm64/share/licenses/xz/COPYING.0BSD": "Licenses/MSYS2/mingw-w64-clang-aarch64-xz/xz/COPYING.0BSD",
+          "clangarm64/share/licenses/xz/COPYING.GPLv2": "Licenses/MSYS2/mingw-w64-clang-aarch64-xz/xz/COPYING.GPLv2",
+          "clangarm64/share/licenses/xz/COPYING.GPLv3": "Licenses/MSYS2/mingw-w64-clang-aarch64-xz/xz/COPYING.GPLv3",
+          "clangarm64/share/licenses/xz/COPYING.LGPLv2.1": "Licenses/MSYS2/mingw-w64-clang-aarch64-xz/xz/COPYING.LGPLv2.1"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-xz-5.8.5-1.src.tar.zst",
+        "license": [
+          "spdx:0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-zlib-1.4-3-any.pkg.tar.zst",
+        "sha256": "8f4ec871cfa7d479916c66345fc661600ddace5d69933b615520b2b13e26bd25",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libz-1.dll": "libz-1.dll",
+          "clangarm64/bin/zlib1.dll": "zlib1.dll",
+          "clangarm64/share/licenses/zlib/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-zlib/zlib/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-zlib-1.4-3.src.tar.zst",
+        "license": [
+          "spdx:Zlib"
+        ]
+      },
+      {
+        "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-zstd-1.6.0-1-any.pkg.tar.zst",
+        "sha256": "ea0dca3f10de809a7823f23a2ab1b0528dff531f8747558104584761c05952ef",
+        "archive": "zstd",
+        "files": {
+          "clangarm64/bin/libzstd.dll": "libzstd.dll",
+          "clangarm64/share/licenses/zstd/LICENSE": "Licenses/MSYS2/mingw-w64-clang-aarch64-zstd/zstd/LICENSE"
+        },
+        "source": "https://repo.msys2.org/mingw/sources/mingw-w64-zstd-1.6.0-1.src.tar.zst",
+        "license": [
+          "spdx:BSD-3-Clause OR GPL-2.0-or-later"
+        ]
+      }
+    ]
+  },
+  "resources": [
+    {
+      "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/deu.traineddata",
+      "sha256": "19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d",
+      "destination": "tessdata/deu.traineddata"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata",
+      "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+      "destination": "tessdata/eng.traineddata"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/osd.traineddata",
+      "sha256": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
+      "destination": "tessdata/osd.traineddata"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "destination": "Licenses/Tessdata/LICENSE"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/qpdf/qpdf/v12.4.4/LICENSE.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "destination": "Licenses/qpdf/LICENSE.txt"
+    }
+  ]
+}

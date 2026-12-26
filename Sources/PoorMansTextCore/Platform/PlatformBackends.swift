@@ -13,6 +13,10 @@ enum PlatformFormatDescriptors {
     static let pdf = SupportedFormat(
         format: .pdf, fileExtensions: ["pdf"],
         containerKind: .file, requiredTools: [.pythonPoppler, .bubblewrap, .processGuard])
+    #elseif os(Windows)
+    static let pdf = SupportedFormat(
+        format: .pdf, fileExtensions: ["pdf"],
+        containerKind: .file, requiredTools: [.windowsMedia])
     #else
     static let pdf = SupportedFormat(
         format: .pdf, fileExtensions: ["pdf"],
@@ -23,6 +27,11 @@ enum PlatformFormatDescriptors {
         format: .image,
         fileExtensions: ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "webp", "heic"],
         containerKind: .file, requiredTools: [.pythonPillow, .bubblewrap, .processGuard])
+    #elseif os(Windows)
+    static let image = SupportedFormat(
+        format: .image,
+        fileExtensions: ["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "bmp", "webp"],
+        containerKind: .file, requiredTools: [.windowsMedia])
     #else
     static let image = SupportedFormat(
         format: .image,
@@ -33,6 +42,10 @@ enum PlatformFormatDescriptors {
     static let doc = SupportedFormat(
         format: .doc, fileExtensions: ["doc"],
         containerKind: .file, requiredTools: [.libreOffice, .pythonUNO, .pandoc, .bubblewrap, .processGuard])
+    #elseif os(Windows)
+    static let doc = SupportedFormat(
+        format: .doc, fileExtensions: ["doc"],
+        containerKind: .file, requiredTools: [.windowsWord, .pandoc])
     #else
     static let doc = SupportedFormat(
         format: .doc, fileExtensions: ["doc"],

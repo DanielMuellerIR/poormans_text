@@ -16,6 +16,22 @@ public final class ConversionCancellationToken: @unchecked Sendable {
         try parent?.checkCancellation()
         if let reason = lock.withLock({ reason }) { throw reason }
     }
+
+    /// Bindet passive CLI-Lesevorgänge an die Abbruchprüfungen der Kernleser.
+    package func withCancellationChecks<T>(_ body: () throws -> T) throws -> T {
+        let context = ConversionExecution.Context(cancellation: self, progress: nil, processTimeout: nil)
+        return try ConversionExecution.$current.withValue(context) {
+            do {
+                try checkCancellation()
+                let result = try body()
+                try checkCancellation()
+                return result
+            } catch {
+                try checkCancellation()
+                throw error
+            }
+        }
+    }
 }
 
 /// Nur innerhalb einer synchronen Konvertierung gebunden. Verschachtelte ODM-

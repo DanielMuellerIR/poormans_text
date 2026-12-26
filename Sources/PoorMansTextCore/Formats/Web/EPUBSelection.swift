@@ -1,5 +1,5 @@
 import Foundation
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import FoundationXML
 #endif
 
@@ -22,10 +22,27 @@ public struct EPUBContentSummary: Codable, Sendable {
     public let chapterCount: Int
     public let chapters: [EPUBChapterSummary]
     public let chaptersTruncated: Bool
+    // Ältere JSON-Übersichten kennen die Lesbarkeit nur für sichtbare Kapitel.
+    public let unavailableChapterNumbers: [Int]?
     public let navigation: [EPUBNavigationEntry]
     public let navigationTruncated: Bool
     public let diagnostics: [ConversionWarning]
     public static let maximumSummaryChapters = 500
+
+    public var selectableChapterNumbers: [Int] {
+        guard let unavailableChapterNumbers, chapterCount > 0 else {
+            return chapters.filter(\.isReadable).map(\.number)
+        }
+        let unavailable = Set(unavailableChapterNumbers)
+        return (1...chapterCount).filter { !unavailable.contains($0) }
+    }
+
+    public func permits(_ selection: IndexSelection) throws -> Bool {
+        let selectable = Set(selectableChapterNumbers)
+        return try selection.zeroBasedIndices(itemCount: chapterCount).allSatisfy {
+            selectable.contains($0 + 1)
+        }
+    }
 }
 
 /// Die Auswahl ändert ausschließlich eine bereits verifizierte private Kopie.
@@ -124,7 +141,7 @@ final class EPUBSelectionPackage {
         _ = try ImportXML.parse(data)
         let document = try XMLDocument(
             data: data, options: [.nodeLoadExternalEntitiesNever, .nodePreserveAll])
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         // XMLDocument.dtd ist unter FoundationXML/Linux nicht implementiert.
         let dtd = (document.children ?? []).compactMap { $0 as? XMLDTD }.first
         #else
@@ -179,6 +196,7 @@ final class EPUBSelectionPackage {
         return .init(
             sourceIdentity: identity, chapterCount: chapters.count, chapters: values,
             chaptersTruncated: values.count < chapters.count,
+            unavailableChapterNumbers: chapters.filter { !$0.readable }.map(\.number),
             navigation: Array(navigation.prefix(4096)), navigationTruncated: navigation.count > 4096,
             diagnostics: diagnostics)
     }
@@ -420,6 +438,9 @@ final class EPUBSelectionPackage {
         }
         try write(document.xmlData(options: .nodeCompactEmptyElement), path: opfPath, into: patch)
         let paths = [opfPath] + chosen.map(\.path)
+        #if os(Windows)
+        try WindowsZIPUpdate.replace(in: archive, members: paths, from: patch)
+        #else
         for start in stride(from: 0, to: paths.count, by: 64) {
             let batch = Array(paths[start..<min(start + 64, paths.count)])
             let result = try ProcessRunner.run(
@@ -430,6 +451,7 @@ final class EPUBSelectionPackage {
                     "the private EPUB selection could not be packaged: " + result.standardError)
             }
         }
+        #endif
         try ZIPArchiveInspector.withVerifiedReader(at: archive) { updated in
             guard updated.entryNames == reader.entryNames else {
                 throw ImportFailure("the private EPUB selection changed its package entry names")

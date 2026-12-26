@@ -65,15 +65,7 @@ struct ContentSelectionView: View {
         default: []
         }
     }
-    private var count: Int {
-        switch model.overview {
-        case .pdf(let value): value.pageCount
-        case .spreadsheet(let value): value.sheets.count
-        case .presentation(let value): value.slideCount
-        case .epub(let value): value.chapterCount
-        default: 0
-        }
-    }
+    private var count: Int { model.overview?.positionCount ?? 0 }
     private var selection: Result<DocumentContentSelection, Error> {
         Result {
             let indices = try ContentSelectionParsing.requiredIndices(positions, count: count)
@@ -90,8 +82,7 @@ struct ContentSelectionView: View {
             case .presentation:
                 return .presentation(PresentationSelection(slides: indices, includeNotes: includeNotes))
             case .epub(let value):
-                let chosen = Set(try indices.zeroBasedIndices(itemCount: count).map { $0 + 1 })
-                guard value.chapters.filter({ chosen.contains($0.number) }).allSatisfy(\.isReadable) else {
+                guard try value.permits(indices) else {
                     throw ContentSelectionFailure("The selection includes an unavailable item.")
                 }
                 return .epub(indices)
@@ -160,7 +151,13 @@ struct ContentSelectionView: View {
                                     .secondary)
                             }
                             if !value.diagnostics.isEmpty {
-                                Text(verbatim: value.diagnostics.map(\.message).joined(separator: "\n")).font(
+                                Text(
+                                    verbatim: value.diagnostics.map {
+                                        $0.forDisplay(
+                                            german: Bundle.main.preferredLocalizations.first == "de"
+                                        ).message
+                                    }.joined(separator: "\n")
+                                ).font(
                                     .caption
                                 ).foregroundStyle(.secondary).lineLimit(3)
                             }
@@ -229,16 +226,7 @@ struct ContentSelectionView: View {
         .task { model.load() }
         .onReceive(model.$overview) { value in
             guard let value else { return }
-            switch value {
-            case .spreadsheet(let summary):
-                positions = summary.sheets.filter(\.isReadable).map { String($0.index) }.joined(
-                    separator: ",")
-            case .pdf(let summary): positions = summary.pageCount > 0 ? "1-\(summary.pageCount)" : ""
-            case .presentation(let summary):
-                positions = summary.slideCount > 0 ? "1-\(summary.slideCount)" : ""
-            case .epub(let summary): positions = summary.chapterCount > 0 ? "1-\(summary.chapterCount)" : ""
-            case .complete: positions = ""
-            }
+            positions = value.allSelectablePositions
             cells = ""
             includeNotes = app.settings.values.presentationIncludeNotes
         }
@@ -259,12 +247,7 @@ struct ContentSelectionView: View {
                 .accessibilityLabel("Source numbers").accessibilityIdentifier("selectionPositions")
             HStack {
                 Button("All") {
-                    if case .spreadsheet(let value) = model.overview {
-                        positions = value.sheets.filter(\.isReadable).map { String($0.index) }.joined(
-                            separator: ",")
-                    } else {
-                        positions = count > 0 ? "1-\(count)" : ""
-                    }
+                    positions = model.overview?.allSelectablePositions ?? ""
                 }
                 .accessibilityLabel("All").accessibilityIdentifier("selectionAll")
                 Button("None") { positions = "" }

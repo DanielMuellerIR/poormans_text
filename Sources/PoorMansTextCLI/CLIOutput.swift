@@ -99,8 +99,9 @@ struct JSONResponse: Encodable {
             outputDirectory: canonicalPath(result.outputDirectory),
             markdownFile: canonicalPath(result.markdownFile),
             assets: result.assets.map(canonicalPath),
-            warnings: result.warnings,
-            diagnostics: result.diagnostics.isEmpty ? nil : result.diagnostics,
+            warnings: result.warnings.map { ConversionWarning.displayText($0, german: germanDisplay) },
+            diagnostics: result.diagnostics.isEmpty
+                ? nil : result.diagnostics.map { $0.forDisplay(german: germanDisplay) },
             diagnosticGroups: result.diagnostics.isEmpty ? nil : result.diagnosticGroups,
             sourceIdentity: result.sourceIdentity,
             sourceMappings: result.sourceIdentity == nil ? nil : result.sourceMappings,
@@ -143,8 +144,9 @@ struct JSONBatchEntry: Encodable {
             outputDirectory: canonicalPath(result.outputDirectory),
             markdownFile: canonicalPath(result.markdownFile),
             assets: result.assets.map(canonicalPath),
-            warnings: result.warnings,
-            diagnostics: result.diagnostics.isEmpty ? nil : result.diagnostics,
+            warnings: result.warnings.map { ConversionWarning.displayText($0, german: germanDisplay) },
+            diagnostics: result.diagnostics.isEmpty
+                ? nil : result.diagnostics.map { $0.forDisplay(german: germanDisplay) },
             diagnosticGroups: result.diagnostics.isEmpty ? nil : result.diagnosticGroups,
             sourceIdentity: result.sourceIdentity,
             sourceMappings: result.sourceIdentity == nil ? nil : result.sourceMappings,
@@ -254,7 +256,11 @@ func writeFormats(_ catalog: [FormatAvailability], json: Bool) throws {
             entry.format.fileExtensions.map { ".\($0)" }.joined(separator: " "),
             entry.format.containerKinds.map(\.rawValue).joined(separator: "/"),
             entry.format.requiredTools.map(\.rawValue).joined(separator: "+"),
-            entry.isAvailable ? "available" : "unavailable (\(entry.unavailableReason ?? "unknown"))"
+            entry.isAvailable
+                ? (germanCLI ? "verfügbar" : "available")
+                : (germanCLI
+                    ? "nicht verfügbar (\(entry.unavailableReason ?? "unbekannt"))"
+                    : "unavailable (\(entry.unavailableReason ?? "unknown"))")
         )
     }
     let formatWidth = rows.map(\.0.count).max() ?? 0
@@ -280,12 +286,23 @@ func writeJSON(_ response: some Encodable) throws {
     try writeOutput(data)
 }
 
+func writeWarning(_ message: String) {
+    writeDiagnostic((germanCLI ? "Warnung: " : "Warning: ") + diagnosticText(message) + "\n")
+}
+
 func writeError(_ message: String) {
-    writeDiagnostic("Error: \(message)\n")
+    writeDiagnostic((germanCLI ? "Fehler: " : "Error: ") + diagnosticText(message) + "\n")
 }
 
 func canonicalPath(_ url: URL) -> String {
-    url.resolvingSymlinksInPath().path
+    #if os(Windows)
+    // Fehlerantworten dürfen auch bei abgewiesenen Junctions kein Ziel auflösen.
+    let path = url.standardizedFileURL.path.replacingOccurrences(of: "/", with: "\\")
+    if path.hasPrefix("\\"), path.utf16.dropFirst(2).first == 58 { return String(path.dropFirst()) }
+    return path
+    #else
+    return url.resolvingSymlinksInPath().path
+    #endif
 }
 
 enum CLIExitCode: Int32 {
@@ -351,4 +368,10 @@ struct JSONSourcePreview: Encodable {
     let version = ProductInfo.version
     let operation = "source-preview"
     let preview: SourcePreview
+}
+
+struct PDFOverviewResponse: Encodable {
+    let ok = true
+    let version = ProductInfo.version
+    let pdf: PDFContentSummary
 }

@@ -1,5 +1,7 @@
 import Foundation
-#if os(Linux)
+#if os(Windows)
+import CPMTWindows
+#elseif os(Linux)
 import Glibc
 #endif
 
@@ -22,6 +24,23 @@ public struct EnumeratedInput: Equatable, Sendable {
         self.url = url
         self.relativeDirectory = relativeDirectory
     }
+
+    /// Die Wiederholung darf nur aus dem ursprünglichen Auftrag auswählen.
+    /// Der erste Fund bestimmt weiter das relative Ziel, auch bei einer Restdatei.
+    package static func retrySubset(_ inputs: [Self], matching listURL: URL) throws -> [Self] {
+        let data = try VerifiedFileStaging.contents(
+            of: listURL, maximumBytes: 16 * 1024 * 1024, describedAs: "the batch retry list",
+            followSourceSymlink: false)
+        guard let paths = try? JSONDecoder().decode([String].self, from: data), !paths.isEmpty else {
+            throw ConversionError.fileSystemFailure("The batch retry list must contain input paths.")
+        }
+        var remaining = Set(paths.map(FileSystemPath.key))
+        let subset = inputs.filter { remaining.remove(FileSystemPath.key($0.url.path)) != nil }
+        guard remaining.isEmpty else {
+            throw ConversionError.fileSystemFailure("Some retry inputs are no longer in this batch.")
+        }
+        return subset
+    }
 }
 
 /// Fehler beim Auflösen einer Pfadliste zu einzelnen Eingaben.
@@ -41,7 +60,7 @@ public enum InputEnumerationError: LocalizedError, Equatable, Sendable {
         case .earlierResult(let url):
             return "The folder is the result of an earlier conversion: \(url.path)"
         case .fileSystemFailure(let url, let message):
-            return "Could not read the folder \(url.path): \(message)"
+            return "Could not read \(url.path): \(message)"
         }
     }
 }
@@ -72,6 +91,18 @@ public struct InputEnumerator: Sendable {
 
     private let fileExtensions: Set<String>
     private let packageExtensions: Set<String>
+    #if !os(Linux) && !os(Windows)
+    private var readResourceValues: @Sendable (URL, Set<URLResourceKey>) throws -> URLResourceValues = {
+        try $0.resourceValues(forKeys: $1)
+    }
+    init(
+        descriptors: [SupportedFormat],
+        readResourceValues: @escaping @Sendable (URL, Set<URLResourceKey>) throws -> URLResourceValues
+    ) {
+        self.init(descriptors: descriptors)
+        self.readResourceValues = readResourceValues
+    }
+    #endif
 
     public init(descriptors: [SupportedFormat]) {
         var recognizedExtensions = Set(descriptors.flatMap { $0.fileExtensions.map { $0.lowercased() } })
@@ -105,6 +136,9 @@ public struct InputEnumerator: Sendable {
     /// und für Ordnerpakete, die als ein Dokument gelten. Ein fehlender Pfad
     /// gilt hier ebenfalls als `false`; der Fehler kommt später aus `enumerate`.
     public func isSearchableDirectory(_ url: URL) -> Bool {
+        #if os(Windows)
+        return (try? WindowsFileSystem.Directory.open(at: url)) != nil && !isPackage(url)
+        #else
         #if os(Linux)
         guard (try? LinuxPathValidation.validate(url)) != nil else { return false }
         #endif
@@ -116,6 +150,7 @@ public struct InputEnumerator: Sendable {
             return false
         }
         return !isPackage(url)
+        #endif
     }
 
     public func enumerate(_ roots: [URL], cancellation: ConversionCancellationToken? = nil) throws
@@ -139,16 +174,37 @@ public struct InputEnumerator: Sendable {
         // den Argumentfehler sofort (Tests in CLIBatchTests und
         // AppModelBatchTests, README-Absatz zum Mehrfachlauf).
         for requestedRoot in roots {
-            #if os(Linux)
+            #if os(Windows)
+            do {
+                try WindowsFileSystem.validate(requestedRoot)
+            } catch {
+                throw InputEnumerationError.fileSystemFailure(requestedRoot, error.localizedDescription)
+            }
+            #elseif os(Linux)
             try LinuxPathValidation.validate(requestedRoot)
             #endif
             let root = requestedRoot.standardizedFileURL
             try cancellation?.checkCancellation()
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory) else {
+            #if os(Windows)
+            let rootHandle: WindowsFileSystem.Handle
+            let rootInfo: PMTFileInfo
+            do {
+                rootHandle = try WindowsFileSystem.openRead(at: root)
+                rootInfo = try rootHandle.inspect()
+            } catch let error as WindowsFileSystem.Failure where error.isMissing {
+                throw InputEnumerationError.inputDoesNotExist(root)
+            } catch {
+                throw InputEnumerationError.fileSystemFailure(root, error.localizedDescription)
+            }
+            let isDirectory = pmt_info_is_directory(rootInfo)
+            #else
+            var directoryFlag: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: root.path, isDirectory: &directoryFlag) else {
                 throw InputEnumerationError.inputDoesNotExist(root)
             }
-            guard isDirectory.boolValue, !isPackage(root) else {
+            let isDirectory = directoryFlag.boolValue
+            #endif
+            guard isDirectory, !isPackage(root) else {
                 append(EnumeratedInput(url: root))
                 continue
             }
@@ -156,7 +212,13 @@ public struct InputEnumerator: Sendable {
             guard !Self.isEarlierResult(root) else {
                 throw InputEnumerationError.earlierResult(root)
             }
+            #if os(Windows)
+            let found = try withExtendedLifetime(rootHandle) {
+                try searchWindows(root, identifiedBy: rootInfo, cancellation: cancellation)
+            }
+            #else
             let found = try search(root, cancellation: cancellation)
+            #endif
             guard !found.isEmpty else {
                 throw InputEnumerationError.noSupportedDocuments(root)
             }
@@ -177,16 +239,17 @@ public struct InputEnumerator: Sendable {
         fileExtensions.contains(url.pathExtension.lowercased())
     }
 
+    #if !os(Windows)
     private func search(_ root: URL, cancellation: ConversionCancellationToken?) throws -> [EnumeratedInput] {
         #if os(Linux)
         return try searchLinux(root, cancellation: cancellation)
         #else
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
         var failure: (URL, Error)?
         guard
             let enumerator = FileManager.default.enumerator(
                 at: root,
-                includingPropertiesForKeys: keys,
+                includingPropertiesForKeys: Array(keys),
                 options: [.skipsHiddenFiles],
                 errorHandler: { url, error in
                     failure = (url, error)
@@ -201,18 +264,23 @@ public struct InputEnumerator: Sendable {
         let rootComponents = root.pathComponents
         for case let entry as URL in enumerator {
             try cancellation?.checkCancellation()
-            let values = try? entry.resourceValues(forKeys: Set(keys))
+            let values: URLResourceValues
+            do {
+                values = try readResourceValues(entry, keys)
+            } catch {
+                throw InputEnumerationError.fileSystemFailure(entry, error.localizedDescription)
+            }
             // Symbolische Links werden nicht verfolgt: Ein Link auf einen
             // Elternordner wäre eine Endlosschleife, ein Link nach außen
             // zöge fremde Dokumente in den Lauf.
-            if values?.isSymbolicLink == true {
-                if values?.isDirectory == true {
+            if values.isSymbolicLink == true {
+                if values.isDirectory == true {
                     enumerator.skipDescendants()
                 }
                 continue
             }
 
-            if values?.isDirectory == true {
+            if values.isDirectory == true {
                 if isPackage(entry) {
                     enumerator.skipDescendants()
                     found.append(makeInput(entry, rootComponents: rootComponents))
@@ -222,7 +290,7 @@ public struct InputEnumerator: Sendable {
                 continue
             }
 
-            if values?.isRegularFile == true, isSupportedByExtension(entry) {
+            if values.isRegularFile == true, isSupportedByExtension(entry) {
                 found.append(makeInput(entry, rootComponents: rootComponents))
             }
         }
@@ -238,6 +306,59 @@ public struct InputEnumerator: Sendable {
         }
         #endif
     }
+
+    #else
+    private func searchWindows(
+        _ root: URL, identifiedBy info: PMTFileInfo, cancellation: ConversionCancellationToken?
+    ) throws -> [EnumeratedInput] {
+        var found: [EnumeratedInput] = []
+        let rootComponents = root.pathComponents
+
+        func visit(_ directory: WindowsFileSystem.Directory, at url: URL, depth: Int) throws {
+            guard depth <= 256 else {
+                throw InputEnumerationError.fileSystemFailure(
+                    url, "folder nesting exceeds the enumeration limit")
+            }
+            do {
+                let listing = try directory.listing()
+                while let entry = try listing.next() {
+                    try cancellation?.checkCancellation()
+                    guard !entry.isIgnored else { continue }
+                    let child = url.appendingPathComponent(entry.name, isDirectory: entry.isDirectory)
+                    if entry.isDirectory {
+                        if isPackage(child) {
+                            found.append(makeInput(child, rootComponents: rootComponents))
+                            continue
+                        }
+                        if Self.isEarlierResult(child) { continue }
+                        let nested = try directory.openDirectory(named: entry.name)
+                        guard try entry.matches(nested.handle) else {
+                            throw InputEnumerationError.fileSystemFailure(
+                                child, "the directory changed during enumeration")
+                        }
+                        try visit(nested, at: child, depth: depth + 1)
+                    } else if isSupportedByExtension(child) {
+                        found.append(makeInput(child, rootComponents: rootComponents))
+                    }
+                }
+            } catch let error as WindowsFileSystem.Failure {
+                throw InputEnumerationError.fileSystemFailure(url, error.localizedDescription)
+            }
+        }
+
+        do {
+            let directory = try WindowsFileSystem.Directory.open(at: root)
+            guard try pmt_same_file(info, directory.handle.inspect()) else {
+                throw InputEnumerationError.fileSystemFailure(
+                    root, "the directory changed before enumeration")
+            }
+            try visit(directory, at: root, depth: 0)
+        } catch let error as WindowsFileSystem.Failure {
+            throw InputEnumerationError.fileSystemFailure(root, error.localizedDescription)
+        }
+        return found.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+    }
+    #endif
 
     #if os(Linux)
     private func searchLinux(_ root: URL, cancellation: ConversionCancellationToken?) throws

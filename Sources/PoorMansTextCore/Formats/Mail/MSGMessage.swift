@@ -1,5 +1,4 @@
 import Foundation
-import CoreFoundation
 
 /// MSG-Formatsemantik endet hier. Körperdarstellung und sichere Ablage übernimmt
 /// dieselbe Mail-Engine wie für MIME, ohne Outlook oder Nachbardateien zu öffnen.
@@ -195,9 +194,10 @@ struct MSGMessage {
     }
 
     static func codepage(_ value: UInt32) throws -> String.Encoding {
-        let cf = CFStringConvertWindowsCodepageToEncoding(value)
-        guard cf != kCFStringEncodingInvalidId else { throw fail("the MSG code page is unsupported") }
-        return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cf))
+        guard let encoding = String.Encoding(codepage: value) else {
+            throw fail("the MSG code page is unsupported")
+        }
+        return encoding
     }
 
     private static func fail(_ reason: String) -> MSGProperties.Failure { .init(reason: reason) }

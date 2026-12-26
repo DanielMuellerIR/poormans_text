@@ -150,8 +150,12 @@ fn connect_close(state: &Shared, view: &View, preferences: preferences::Session)
     let state = state.clone();
     let view = view.clone();
     view.window.clone().connect_close_request(move |_| {
+        {
+            let mut state = state.borrow_mut();
+            state.closing = true;
+            state.cancel_output_open();
+        }
         if state.borrow().is_busy() {
-            state.borrow_mut().closing = true;
             jobs::cancel_job(&state, &view);
             return glib::Propagation::Stop;
         }

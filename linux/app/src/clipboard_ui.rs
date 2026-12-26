@@ -111,7 +111,7 @@ fn begin_clipboard(state: &Shared, view: &View, offer: clipboard::Offer) {
     }
     let generation = {
         let mut s = state.borrow_mut();
-        s.generation += 1;
+        s.advance_generation();
         s.cancelled = false;
         s.generation
     };

@@ -1,6 +1,6 @@
 # Architektur
 
-Die macOS-App, die GTK-App und die CLI verwenden denselben Swift-Kern für
+Die macOS-, GTK- und WPF-Apps und die CLI verwenden denselben Swift-Kern für
 Dokumentkonvertierung und Belegextraktion. Die fachlichen Module bleiben frei
 von SwiftUI. Fastra verwendet den veröffentlichten
 [CLI-Vertrag](FASTRA-CONTRACT.md).
@@ -10,6 +10,7 @@ flowchart LR
     Mac[macOS-App und Kurzbefehle] --> Support[AppSupport]
     Gtk[GTK-App] --> Bridge[Rust-Bridge]
     Bridge --> CLI[Swift-CLI]
+    Windows[Windows WPF] --> CLI
     Support --> Core[Swift-Kern]
     CLI --> Core
     Core --> Import[Formaterkennung und Importadapter]
@@ -26,6 +27,11 @@ flowchart LR
 | `PoorMansTextCLI` | Argumente, Ausgabemodi, JSON-Vertrag und Exit-Codes |
 | `PoorMansTextAppSupport` | macOS-Konvertierungssitzung, Einstellungen, Vorschauaufbereitung sowie Adapter für AppKit, Finder-Dienste und Kurzbefehle |
 | `PoorMansTextApp` | SwiftUI-Ansichten, Präsentation von Dialogen, Bedienung von Vorschau und Belegeditor |
+| `PoorMansTextPreview` | Gemeinsames Markdown-Rendering und Anker für die macOS- und Windows-Vorschau |
+| `CPMTWindows` | Lokale Datei- und Verzeichnishandles, exklusive Zielumbenennung, AppContainer und Prozessüberwachung |
+| `windows/App` | WPF-Ansichten, CLI-Prozess, isolierte WebView2-Vorschau und Belegbedienung |
+| `windows/Media` | PDFium- und WIC-Zugriff über begrenzte lokale JSON- und Rasterantworten |
+| `windows/Setup` | Installation und Aktualisierung im Windows-Benutzerkonto |
 | `linux/app` | GTK-Ansichten, Auswahlzustand, Profile, Zwischenablage und Belegeditor |
 | `linux/bridge` | Typisierte Auftrags- und Ergebnisübergabe, Prozessaufsicht, Begrenzung und Abbruch der lokalen CLI |
 
@@ -169,3 +175,33 @@ GTK-Unit-Tests und Bridge-Integration laufen über `linux/test.sh`, mit
 Xvfb für die GTK-Bedienproben.
 
 [macOS-Build und Tests](BUILD-AND-TEST.md) · [Linux-Build und Paketierung](LINUX-BUILD.md) · [Distribution und Updates](SPARKLE-RELEASE.md)
+
+## Windows
+
+Die WPF-App ruft die gleichnamige lokale CLI mit Bindestrich im Dateinamen
+auf. Argumente werden einzeln übergeben. Die App liest die JSON-Antwort und
+Fortschrittszeilen getrennt. Nur bei explizit aktiviertem
+`PMT_CANCEL_ON_STDIN_EOF=1` löst das Schließen der Eingabepipe einen Abbruch aus.
+Die Konvertierungs- und Beleglogik bleibt im Swift-Kern. Foundation liefert
+JSON-Pfade mit Schrägstrichen. Für die Zuordnung der Stapelergebnisse zu den
+Eingaben aus dem Windows-Dateidialog vereinheitlicht die App die Trennzeichen.
+Die unveränderten JSON-Daten stehen weiterhin für die Identitätsprüfung bereit.
+
+Die Plattformschicht öffnet Pfadkomponenten relativ zu gehaltenen lokalen
+Verzeichnissen. Sie weist Gerätepfade, Netzwerkfreigaben und Reparse Points
+ab. Fremdprogramme arbeiten in einem je Aufruf erzeugten AppContainer ohne
+Netzwerkfähigkeiten. Ein Job Object begrenzt zusätzlich die Prozessgruppe.
+Der Prozess arbeitet auf Kopien. Die lokale LibreOffice-Installation wird
+über die vom Installer eingeräumten Leserechte verwendet. Die Plattformschicht
+prüft Ausgaben nach Prozessende und veröffentlicht sie erst nach vollständiger
+Konvertierung. Die x64-Emulation kann Programmabbilder länger sperren. Nur
+gesperrte EXE- und DLL-Kopien aus dem Werkzeugordner dürfen dann unter
+`%TEMP%\PoorMansText-PendingImages` verbleiben. Der nächste Werkzeugaufruf
+prüft die private Zugriffssteuerung und versucht, sie über denselben Handle
+nach Prüfung ihrer NTFS-Dateikennung und Linkanzahl zu löschen. Bei einer
+andauernden Sperre darf ein identisches Abbild nach vollständigem Bytevergleich
+mit dem Original in den nächsten privaten Werkzeugordner verschoben werden.
+Dort erhält der neue AppContainer Leserechte. Dokumentkopien gelangen nicht
+in den Sammelordner.
+
+[Windows-Build](WINDOWS-BUILD.md) · [Funktionsvergleich](WINDOWS-PORT.md)

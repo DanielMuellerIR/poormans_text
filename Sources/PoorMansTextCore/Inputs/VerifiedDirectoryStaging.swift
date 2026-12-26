@@ -1,7 +1,7 @@
 import Foundation
 #if os(Linux)
 import Glibc
-#else
+#elseif !os(Windows)
 import Darwin
 #endif
 
@@ -16,7 +16,9 @@ enum VerifiedDirectoryStaging {
         var errorDescription: String? { reason }
     }
 
+    #if !os(Windows)
     private static let chunkSize = 262_144
+    #endif
 
     static func stage(
         from sourceURL: URL,
@@ -26,6 +28,11 @@ enum VerifiedDirectoryStaging {
         maximumEntries: Int,
         describedAs subject: String
     ) throws {
+        #if os(Windows)
+        try stageWindows(
+            from: sourceURL, to: destinationURL, maximumFileBytes: maximumFileBytes,
+            maximumTotalBytes: maximumTotalBytes, maximumEntries: maximumEntries, describedAs: subject)
+        #else
         let sourceDescriptor = open(
             sourceURL.path,
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK
@@ -64,6 +71,7 @@ enum VerifiedDirectoryStaging {
             entryCount: &entryCount
         )
         succeeded = true
+        #endif
     }
 
     static func withTemporarySnapshot<T>(
@@ -79,11 +87,15 @@ enum VerifiedDirectoryStaging {
             isDirectory: true
         )
         do {
+            #if os(Windows)
+            try WindowsFileSystem.createPrivateDirectory(at: root)
+            #else
             try FileManager.default.createDirectory(
                 at: root,
                 withIntermediateDirectories: false,
                 attributes: [.posixPermissions: 0o700]
             )
+            #endif
         } catch {
             throw StagingError(reason: "the private inspection directory could not be created")
         }
@@ -101,6 +113,82 @@ enum VerifiedDirectoryStaging {
         return try body(snapshot)
     }
 
+    #if os(Windows)
+    private static func stageWindows(
+        from sourceURL: URL, to destinationURL: URL, maximumFileBytes: Int,
+        maximumTotalBytes: Int, maximumEntries: Int, describedAs subject: String
+    ) throws {
+        let source: WindowsFileSystem.Directory
+        do {
+            source = try WindowsFileSystem.Directory.open(at: sourceURL)
+        } catch {
+            throw StagingError(
+                reason: "\(subject) could not be opened as a directory: \(error.localizedDescription)")
+        }
+        var created = false
+        var succeeded = false
+        defer {
+            if created && !succeeded { try? FileManager.default.removeItem(at: destinationURL) }
+        }
+        var totalBytes = 0
+        var entryCount = 0
+
+        func copy(
+            _ source: WindowsFileSystem.Directory, at url: URL,
+            into destination: WindowsFileSystem.Directory, depth: Int
+        ) throws {
+            guard depth <= 256 else {
+                throw StagingError(reason: "\(subject) contains too many nested directories")
+            }
+            let listing = try source.listing()
+            while let entry = try listing.next() {
+                try ConversionExecution.check()
+                entryCount += 1
+                guard entryCount <= maximumEntries else {
+                    throw StagingError(reason: "\(subject) contains too many entries")
+                }
+                guard !entry.isReparsePoint else {
+                    throw StagingError(reason: "\(subject) contains a reparse point")
+                }
+                let location = url.appendingPathComponent(entry.name, isDirectory: entry.isDirectory)
+                if entry.isDirectory {
+                    let child = try source.openDirectory(named: entry.name)
+                    guard try entry.matches(child.handle) else {
+                        throw StagingError(reason: "a directory in \(subject) changed during inspection")
+                    }
+                    let snapshot = try destination.createPrivateDirectory(named: entry.name)
+                    try copy(child, at: location, into: snapshot, depth: depth + 1)
+                } else {
+                    let handle = try source.openRead(named: entry.name)
+                    guard try entry.matches(handle) else {
+                        throw StagingError(reason: "a file in \(subject) changed during inspection")
+                    }
+                    let file = try VerifiedFile.inspected(handle, at: location) { _ in
+                        StagingError(reason: "a file in \(subject) could not be read")
+                    }
+                    let snapshot = try destination.createFile(named: entry.name)
+                    let copied = try VerifiedFileStaging.stage(
+                        from: file, into: snapshot,
+                        maximumBytes: min(maximumFileBytes, maximumTotalBytes - totalBytes),
+                        describedAs: subject)
+                    totalBytes += copied
+                }
+            }
+        }
+
+        do {
+            try WindowsFileSystem.withPrivateDirectory(at: destinationURL) { destination in
+                created = true
+                try copy(source, at: sourceURL, into: destination, depth: 0)
+            }
+            succeeded = true
+        } catch let error as WindowsFileSystem.Failure {
+            throw StagingError(reason: error.localizedDescription)
+        } catch let error as VerifiedFileStaging.StagingError {
+            throw StagingError(reason: error.reason)
+        }
+    }
+    #else
     private static func copyDirectory(
         sourceDescriptor: Int32,
         destinationURL: URL,
@@ -286,4 +374,5 @@ enum VerifiedDirectoryStaging {
             }
         }
     }
+    #endif
 }

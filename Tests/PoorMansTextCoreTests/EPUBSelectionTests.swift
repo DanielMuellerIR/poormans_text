@@ -1,6 +1,9 @@
 import Foundation
 import XCTest
 @testable import PoorMansTextCore
+#if os(macOS)
+import PoorMansTextAppSupport
+#endif
 
 final class EPUBSelectionTests: XCTestCase {
     private var root: URL!
@@ -24,6 +27,32 @@ final class EPUBSelectionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), original)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["selection.epub"])
     }
+
+    func testTruncatedOverviewKnowsWhichUnlistedChaptersAreSelectable() throws {
+        let source = try EPUBSelectionFixture.create(in: root, variant: "unreadable-alpha")
+        let summary = try DocumentConverter().inspectEPUBContents(source, maximumChapters: 1)
+        XCTAssertTrue(summary.chaptersTruncated)
+        XCTAssertEqual(summary.chapters.map(\.number), [1])
+        XCTAssertEqual(summary.selectableChapterNumbers, [1, 3])
+        XCTAssertFalse(try summary.permits(IndexSelection("2")))
+        XCTAssertTrue(try summary.permits(IndexSelection("1,3")))
+        #if os(macOS)
+        XCTAssertEqual(ContentOverview.epub(summary).allSelectablePositions, "1,3")
+        #endif
+    }
+
+    #if os(macOS)
+    func testLargeOverviewCompactsReadableChapterRunsBeforeCheckingRangeLimit() throws {
+        let source = try EPUBSelectionFixture.create(in: root)
+        let fixture = try DocumentConverter().inspectEPUBContents(source)
+        let overview = EPUBContentSummary(
+            sourceIdentity: fixture.sourceIdentity, chapterCount: 1_200, chapters: fixture.chapters,
+            chaptersTruncated: true, unavailableChapterNumbers: [3, 800],
+            navigation: [], navigationTruncated: false, diagnostics: []
+        )
+        XCTAssertEqual(ContentOverview.epub(overview).allSelectablePositions, "1-2,4-799,801-1200")
+    }
+    #endif
 
     func testSelectedChaptersKeepSourceNumbersLinksImagesAndRangesInBothLayouts() throws {
         let source = try EPUBSelectionFixture.create(in: root)
@@ -161,7 +190,7 @@ enum EPUBSelectionFixture {
         let spine = variant == "too-many" ? String(repeating: "<itemref idref=\"beta\"/>", count: 1_001) : "<itemref idref=\"beta\"/><itemref idref=\"\(variant == "repeated" ? "beta" : "alpha")\"/><itemref idref=\"gamma\"\(auxiliary ? " linear=\"no\"" : "")/>"
         let opf = """
         <package xmlns="\(EPUBSelectionPackage.opf)" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">selection</dc:identifier><dc:title>EPUB proof</dc:title><dc:language>en</dc:language></metadata><manifest>
-        <item id="alpha" href="a/ch.xhtml" media-type="application/xhtml+xml"/><item id="beta" href="b/ch.xhtml" media-type="application/xhtml+xml"/><item id="gamma" href="gamma.xhtml" media-type="application/xhtml+xml"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="image" href="picture.png" media-type="image/png"/>
+        <item id="alpha" href="a/ch.xhtml" media-type="\(variant == "unreadable-alpha" ? "text/plain" : "application/xhtml+xml")"/><item id="beta" href="b/ch.xhtml" media-type="application/xhtml+xml"/><item id="gamma" href="gamma.xhtml" media-type="application/xhtml+xml"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="image" href="picture.png" media-type="image/png"/>
         </manifest><spine>\(spine)</spine></package>
         """
         var nav = brokenNavigation ? "<html><broken" : "<html xmlns=\"\(EPUBSelectionPackage.xhtml)\"><body><nav><a href=\"a/ch.xhtml#target\">Alpha</a><a href=\"b/ch.xhtml#target\">Beta</a><a href=\"b/ch.xhtml#detail\">Beta section</a><a href=\"gamma.xhtml#target\">Gamma</a></nav></body></html>"

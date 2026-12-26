@@ -1,16 +1,11 @@
 #if os(Linux)
 import Foundation
 
-struct LinuxReceiptPageGeometry: Codable {
-    let bounds: ReceiptRectangle
-    let rotation: Int
-}
-
 struct LinuxReceiptPDF {
     private struct Manifest: Decodable { let characterCounts: [Int] }
 
     private struct PagePayload: Decodable {
-        let geometry: LinuxReceiptPageGeometry
+        let geometry: ReceiptPDFPageGeometry
         let pointsPerMillimeter: Double
         let words: [Word]
     }
@@ -24,7 +19,7 @@ struct LinuxReceiptPDF {
     }
 
     let document: ReceiptDocument
-    let pages: [LinuxReceiptPageGeometry]
+    let pages: [ReceiptPDFPageGeometry]
     let sourceIdentity: ConversionSourceIdentity?
     let preview: SourcePreview?
 

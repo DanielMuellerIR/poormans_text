@@ -124,7 +124,9 @@ for package, kind in files.items():
             or not markdown_notice.stat().st_size
             or markdown_notice.read_bytes() != original_notice.read_bytes()
         ):
-            raise SystemExit(f"{package.name}: missing or invalid Markdown-LICENSES.txt")
+            raise SystemExit(
+                f"{package.name}: missing or invalid Markdown-LICENSES.txt"
+            )
         assert not (packaged_runtime / "structured-ocr").exists(), (
             "Optional models leaked into base package"
         )

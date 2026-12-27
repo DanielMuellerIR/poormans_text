@@ -60,7 +60,7 @@ func batchDestination(for input: EnumeratedInput, outputRoot: URL?, options: Con
 }
 
 func convertBatch(
-    _ inputs: [EnumeratedInput], arguments: ParsedArguments, options: ConversionOptions,
+    _ inputs: [EnumeratedInput], protecting sources: [URL], arguments: ParsedArguments, options: ConversionOptions,
     cancellation: ConversionCancellationToken
 ) throws -> CLIExitCode {
     let requests = inputs.map {
@@ -86,7 +86,7 @@ func convertBatch(
     }
     let results = try BatchConverter().convert(
         requests, jobs: arguments.jobs,
-        outputRoots: arguments.outputURL.map { [$0] } ?? [], cancellation: cancellation,
+        outputRoots: arguments.outputURL.map { [$0] } ?? [], protecting: sources, cancellation: cancellation,
         processTimeout: arguments.timeout, progress: handler)
     var entries: [JSONBatchEntry] = []
     var firstFailure: CLIExitCode?
@@ -106,9 +106,9 @@ func convertBatch(
             failures += 1
             if firstFailure == nil { firstFailure = exitCode(for: error) }
             if arguments.json {
-                entries.append(.failure(item.inputURL, error.localizedDescription))
+                entries.append(.failure(item.inputURL, error))
             } else {
-                writeError("\(item.inputURL.path): \(diagnosticText(error.localizedDescription))")
+                writeError("\(item.inputURL.path): \(diagnosticText(error, german: germanCLI))")
             }
         }
     }

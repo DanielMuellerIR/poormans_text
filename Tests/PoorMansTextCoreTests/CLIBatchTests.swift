@@ -58,6 +58,64 @@ final class CLIBatchTests: XCTestCase {
         )
     }
 
+    func testRetryProtectsSkippedPackageBeforeCreatingOutputRoot() throws {
+        let package = root.appendingPathComponent("A.rtfd", isDirectory: true)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+        try Data(#"{\rtf1 Original}"#.utf8).write(to: package.appendingPathComponent("TXT.rtf"))
+        let table = root.appendingPathComponent("B.csv")
+        try Data("Name,Value\nSelected,42\n".utf8).write(to: table)
+        let list = root.appendingPathComponent("retry.json")
+        try JSONEncoder().encode([table.path]).write(to: list)
+        let output = package.appendingPathComponent("Export")
+        let args = ["--retry-inputs", list.path, "-o", output.path, package.path, table.path]
+        let response = try runCLI(["--json"] + args)
+        XCTAssertNotEqual(response.status, 0)
+        let raw = try decodeJSON(response.standardOutput)
+        XCTAssertNil(raw["displayError"])
+        let desktop = try decodeJSON(runCLI(["--json"] + args, display: "de").standardOutput)
+        XCTAssertEqual(raw["error"] as? String, desktop["error"] as? String)
+        let translated = try XCTUnwrap(desktop["displayError"] as? String)
+        XCTAssertTrue(translated.contains("nicht im Quelldokument liegen"), translated)
+        XCTAssertTrue(try runCLI(args, language: "de").standardError.contains(translated))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: package.path), ["TXT.rtf"])
+    }
+
+    #if !os(Windows)
+    func testRetryAcceptsReportedSymlinkTargetButRejectsAmbiguousAliases() throws {
+        let target = root.appendingPathComponent("Target.csv")
+        let alias = root.appendingPathComponent("Link.csv")
+        let second = root.appendingPathComponent("Other.csv")
+        try Data("Name,Value\nLinkTest,42\n".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: target)
+        try Data("Name,Value\nOther,23\n".utf8).write(to: second)
+        let blocked = root.appendingPathComponent("Blocked")
+        try FileManager.default.createDirectory(at: blocked.appendingPathComponent("Link-markdown"),
+            withIntermediateDirectories: true)
+        let first = try runCLI(["--json", "-o", blocked.path, alias.path, second.path])
+        let results = try XCTUnwrap(decodeJSON(first.standardOutput)["results"] as? [[String: Any]])
+        XCTAssertEqual(results.first?["ok"] as? Bool, false)
+        let reported = try XCTUnwrap(results.first?["input"] as? String)
+        XCTAssertEqual(reported, target.resolvingSymlinksInPath().path)
+        let list = root.appendingPathComponent("retry.json")
+        try JSONEncoder().encode([reported]).write(to: list)
+        let output = root.appendingPathComponent("Retry")
+        let args = ["--json", "--retry-inputs", list.path, "-o", output.path, alias.path]
+        let ambiguous = try runCLI(args + [target.path])
+        XCTAssertNotEqual(ambiguous.status, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        let retry = try runCLI(args + [second.path])
+        XCTAssertEqual(retry.status, 0, retry.standardOutput)
+        let entries = try XCTUnwrap(decodeJSON(retry.standardOutput)["results"] as? [[String: Any]])
+        XCTAssertEqual(entries.count, 1)
+        let markdown = try XCTUnwrap(entries.first?["markdownFile"] as? String)
+        XCTAssertTrue(try String(contentsOfFile: markdown, encoding: .utf8).contains("LinkTest"))
+        try JSONEncoder().encode([alias.path, target.path]).write(to: list)
+        let both = try EnumeratedInput.retrySubset([.init(url: alias), .init(url: target)], matching: list)
+        XCTAssertEqual(both.map(\.url), [alias, target])
+    }
+    #endif
+
     func testRetryPreservesFirstOccurrenceAndCreatesMissingAncestors() throws {
         let folder = root.appendingPathComponent("Input")
         let file = folder.appendingPathComponent("First/Second/Table.csv")
@@ -215,7 +273,7 @@ final class CLIBatchTests: XCTestCase {
         return target
     }
 
-    private func runCLI(_ arguments: [String]) throws -> (status: Int32, standardOutput: String, standardError: String) {
+    private func runCLI(_ arguments: [String], language: String = "en", display: String? = nil) throws -> (status: Int32, standardOutput: String, standardError: String) {
         let executable = try cliExecutable(for: Self.self)
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
 
@@ -223,7 +281,8 @@ final class CLIBatchTests: XCTestCase {
         process.executableURL = executable
         process.arguments = arguments
         var environment = ProcessInfo.processInfo.environment
-        environment["PMT_LANGUAGE"] = "en"
+        environment["PMT_LANGUAGE"] = language
+        environment["PMT_DISPLAY_LANGUAGE"] = display
         process.environment = environment
         let standardOutput = Pipe()
         let diagnosticURL = root.appendingPathComponent(UUID().uuidString)

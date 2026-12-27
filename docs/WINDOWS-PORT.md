@@ -15,8 +15,20 @@ wurden geprüft. Fehlt das Manifest, zeigt die manuelle Suche einen Hinweis
 und startet keine Installation. Der plattformunabhängige .NET-Prüfer
 bestätigte das auf macOS signierte Testmanifest für beide 0.41.28-Setups.
 Bei verändertem Inhalt, falschem Schlüssel, gekürzter oder veränderter Datei
-wurde das Update verworfen. Die Prüfung gegen das öffentliche Release samt
-Neustart steht noch aus.
+wurde das Update verworfen.
+
+Am 2026-12-26 bot diese Testfassung beim Start unter Windows 11 x64 das
+[öffentliche Release 0.41.30](https://github.com/DanielMuellerIR/poormans_text/releases/tag/v0.41.30)
+an. „Nein“ war vorausgewählt und ließ 0.41.28 unverändert. Nach „Ja“ lud
+die App das x64-Setup von GitHub, prüfte und installierte es und startete
+aus dem neuen Programmordner. Die manuelle Suche meldete 0.41.30 als
+aktuell. Beide Startmenüziele waren vorhanden. Die CLI zeigte deutsche
+Hilfe und bei französischer Sprachvorgabe englische Hilfe. Der CSV-Test
+bestätigte beide Datenzeilen und die unveränderte Quelldatei.
+
+Für beide Architekturen wurden die Signatur und die Setup-Dateien aus
+dem Release-Entwurf sowie die entpackten ZIPs mit bereinigtem Suchpfad
+geprüft. Der vollständige Update-Lauf mit Neustart steht auf ARM64 noch aus.
 
 ## Import
 

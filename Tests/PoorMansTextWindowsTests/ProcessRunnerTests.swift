@@ -103,6 +103,35 @@ final class WindowsProcessRunnerTests: XCTestCase {
         }
     }
 
+    func testWriterTimeoutSurvivesConversionAndRunsOncePerCatalog() throws {
+        final class Writer: LibreOfficeDOCBackend {
+            static let calls = NSLock()
+            nonisolated(unsafe) static var count = 0
+            static func requireAvailable() throws {
+                calls.withLock { count += 1 }
+                throw ConversionError.processTimedOut
+            }
+            static func withTemporaryDirectory<T>(_ body: (URL) throws -> T) throws -> T {
+                fatalError("Probe must fail before staging")
+            }
+            static func export(snapshot: URL, in directory: URL) throws -> ProcessResult {
+                fatalError("Probe must fail before export")
+            }
+        }
+        let converter = DocumentConverter(adapters: [LibreOfficeLegacyWordAdapter<Writer>()])
+        for expected in 1...2 {
+            let item = try XCTUnwrap(converter.formatCatalog().first)
+            XCTAssertTrue(item.missingTools.contains(.windowsWord))
+            XCTAssertEqual(item.unavailableReason, ConversionError.processTimedOut.localizedDescription)
+            XCTAssertEqual(Writer.calls.withLock { Writer.count }, expected)
+        }
+        let source = workspace.appendingPathComponent("Probe.doc")
+        try Data("invalid".utf8).write(to: source)
+        XCTAssertThrowsError(try converter.convert(.init(inputURL: source))) { error in
+            guard case ConversionError.processTimedOut = error else { return XCTFail("\(error)") }
+        }
+    }
+
     func testInterruptedDOCProbeCanBeRetried() throws {
         let probe = WindowsDOCBackend.AvailabilityProbe()
         XCTAssertThrowsError(try probe.evaluate { throw ConversionError.cancelled }) {

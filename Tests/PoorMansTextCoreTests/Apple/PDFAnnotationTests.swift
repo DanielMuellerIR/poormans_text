@@ -93,6 +93,35 @@ final class PDFAnnotationTests: XCTestCase {
         for code in ["pdf.linkUnsafe", "pdf.linkUnavailable", "pdf.annotationActionNotRepresented"] { XCTAssertTrue(result.diagnostics.contains { $0.code == code }, code) }
         XCTAssertTrue(decoded(text).contains("javascript:never")); XCTAssertEqual(try Data(contentsOf: source), original)
     }
+    func testLinkedHeaderDoesNotMoveToDehyphenatedText() throws {
+        let data = NSMutableData()
+        var bounds = CGRect(x: 0, y: 0, width: 500, height: 600)
+        let context = try XCTUnwrap(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &bounds, nil))
+        for _ in 1...2 {
+            context.beginPDFPage(nil)
+            PDFAnnotationFixture.draw("datenbank", in: context, bounds: CGRect(x: 30, y: 540, width: 400, height: 50), size: 14)
+            PDFAnnotationFixture.draw("daten-\nbank", in: context, bounds: CGRect(x: 30, y: 150, width: 400, height: 200), size: 14)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let document = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let selection = try XCTUnwrap(document.findString("datenbank", withOptions: []).first)
+        let link = PDFAnnotation(bounds: selection.bounds(for: page), forType: .link, withProperties: nil)
+        link.url = URL(string: "https://example.test/header")
+        page.addAnnotation(link)
+        let source = root.appendingPathComponent("Header.pdf")
+        XCTAssertTrue(document.write(to: source))
+        let result = try DocumentConverter().convert(.init(inputURL: source, options: .init(
+            pdfTextRecognition: .disabled, pdfRemoveHeadersFooters: true, pdfDehyphenate: true)))
+        let text = try String(contentsOf: result.markdownFile, encoding: .utf8)
+        XCTAssertTrue(text.contains("## Page 1\n\ndatenbank"), text)
+        XCTAssertTrue(text.contains("## Page 2\n\ndatenbank"), text)
+        XCTAssertEqual(links(text), ["https://example.test/header"])
+        XCTAssertTrue(result.diagnostics.contains { $0.code == "pdf.linkTextUnavailable" })
+        XCTAssertFalse(result.diagnostics.contains { $0.code == "pdf.linkPreserved" })
+    }
+
     func testAmbiguousRepeatedOrOverlappingTextRetainsSeparateTargets() throws {
         let source = try PDFAnnotationFixture.make(in: root, overlapping: true)
         let result = try DocumentConverter().convert(.init(inputURL: source, options: .init(pdfTextRecognition: .disabled)))
@@ -205,7 +234,7 @@ enum PDFAnnotationFixture {
         }
         context.closePDF(); return data as Data
     }
-    private static func draw(_ text: String, in context: CGContext, bounds: CGRect, size: CGFloat) {
+    fileprivate static func draw(_ text: String, in context: CGContext, bounds: CGRect, size: CGFloat) {
         let string = NSAttributedString(string: text, attributes: [.font: NSFont(name: "Helvetica", size: size)!])
         let frame = CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(string), CFRange(location: 0,length: 0), CGPath(rect: bounds,transform: nil), nil)
         CTFrameDraw(frame, context)

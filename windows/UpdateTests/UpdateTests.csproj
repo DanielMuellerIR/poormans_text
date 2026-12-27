@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../App/WindowsUpdate.cs" Link="WindowsUpdate.cs" />
+    <Compile Include="../App/UpdateDownload.cs" Link="UpdateDownload.cs" />
   </ItemGroup>
 </Project>

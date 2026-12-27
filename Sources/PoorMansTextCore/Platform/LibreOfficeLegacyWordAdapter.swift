@@ -2,7 +2,7 @@
 import Foundation
 
 protocol LibreOfficeDOCBackend {
-    static func unavailableReason() -> String?
+    static func requireAvailable() throws
     static func withTemporaryDirectory<T>(_ body: (URL) throws -> T) throws -> T
     static func export(snapshot: URL, in directory: URL) throws -> ProcessResult
 }
@@ -17,7 +17,14 @@ struct LibreOfficeLegacyWordAdapter<Backend: LibreOfficeDOCBackend>: DocumentCon
     let supportedFormatDescriptors = [PlatformFormatDescriptors.doc]
 
     func unavailableReason(for format: InputFormat) -> String? {
-        Backend.unavailableReason()
+        do {
+            try requireAvailable(for: format)
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    func requireAvailable(for format: InputFormat) throws {
+        try Backend.requireAvailable()
     }
 
     func inspectInput(at inputURL: URL) throws -> AdapterInputDetection {

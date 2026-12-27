@@ -25,6 +25,17 @@ public struct EnumeratedInput: Equatable, Sendable {
         self.relativeDirectory = relativeDirectory
     }
 
+    package static func reportedPath(_ url: URL) -> String {
+        #if os(Windows)
+        // Fehlerantworten dürfen auch bei abgewiesenen Junctions kein Ziel auflösen.
+        let path = url.standardizedFileURL.path.replacingOccurrences(of: "/", with: "\\")
+        if path.hasPrefix("\\"), path.utf16.dropFirst(2).first == 58 { return String(path.dropFirst()) }
+        return path
+        #else
+        return url.resolvingSymlinksInPath().path
+        #endif
+    }
+
     /// Die Wiederholung darf nur aus dem ursprünglichen Auftrag auswählen.
     /// Der erste Fund bestimmt weiter das relative Ziel, auch bei einer Restdatei.
     package static func retrySubset(_ inputs: [Self], matching listURL: URL) throws -> [Self] {
@@ -34,9 +45,27 @@ public struct EnumeratedInput: Equatable, Sendable {
         guard let paths = try? JSONDecoder().decode([String].self, from: data), !paths.isEmpty else {
             throw ConversionError.fileSystemFailure("The batch retry list must contain input paths.")
         }
-        var remaining = Set(paths.map(FileSystemPath.key))
-        let subset = inputs.filter { remaining.remove(FileSystemPath.key($0.url.path)) != nil }
-        guard remaining.isEmpty else {
+        let requested = Set(paths.map(FileSystemPath.key))
+        var matched = Set<String>()
+        var implicitTargets = Set<String>()
+        let subset = try inputs.filter { input in
+            let path = FileSystemPath.key(input.url.path)
+            let target = FileSystemPath.key(reportedPath(input.url))
+            let explicit = requested.contains(path)
+            // Mehrere Eingaben mit demselben gemeldeten Ziel sind nur
+            // eindeutig, wenn alle beteiligten Pfade ausdrücklich vorkommen.
+            if requested.contains(target) {
+                if !explicit { implicitTargets.insert(target) }
+                if !matched.insert(target).inserted && implicitTargets.contains(target) {
+                    throw ConversionError.fileSystemFailure("A retry path matches multiple batch inputs.")
+                }
+            } else if !explicit {
+                return false
+            }
+            if explicit { matched.insert(path) }
+            return true
+        }
+        guard matched == requested else {
             throw ConversionError.fileSystemFailure("Some retry inputs are no longer in this batch.")
         }
         return subset

@@ -131,20 +131,6 @@ func diagnosticText(_ message: String) -> String {
     let translations = [
         ("Unknown option: ", "Unbekannte Option: "),
         ("Missing value for ", "Fehlender Wert für "),
-        ("Unsupported input format: ", "Nicht unterstütztes Eingabeformat: "),
-        ("Input does not exist: ", "Eingabe nicht vorhanden: "),
-        (
-            "Output already exists and will not be overwritten: ",
-            "Ausgabe bereits vorhanden, sie bleibt unverändert: "
-        ),
-        ("The output parent directory does not exist: ", "Übergeordneter Ausgabeordner fehlt: "),
-        ("The folder contains no supported documents: ", "Keine unterstützten Dokumente im Ordner: "),
-        ("File-system operation failed: ", "Dateisystemoperation fehlgeschlagen: "),
-        ("Conversion cancelled.", "Umwandlung abgebrochen."),
-        (
-            "The conversion tool exceeded its time limit.",
-            "Das Konvertierungswerkzeug hat sein Zeitlimit überschritten."
-        ),
         (
             "--formats lists formats only; it takes no input document, output directory, or conversion option.",
             "--formats erwartet keine Eingaben, Ausgabeordner oder Konvertierungsoptionen."
@@ -154,4 +140,32 @@ func diagnosticText(_ message: String) -> String {
         return translation + message.dropFirst(prefix.count)
     }
     return ConversionWarning.displayText(message, german: true)
+}
+
+/// Die Fälle des Kerns liefern Kennung und Parameter unabhängig vom englischen
+/// Diagnosewortlaut. Desktop und Textausgabe verwenden dieselbe Übersetzung.
+func diagnosticText(_ error: Error, german: Bool) -> String {
+    guard german else { return error.localizedDescription }
+    switch error {
+    case ConversionError.unsupportedInput(let url):
+        return "Nicht unterstütztes Eingabeformat: \(url.path)"
+    case ConversionError.inputDoesNotExist(let url), InputEnumerationError.inputDoesNotExist(let url):
+        return "Eingabe nicht vorhanden: \(url.path)"
+    case ConversionError.outputAlreadyExists(let url):
+        return "Ausgabe bereits vorhanden, sie bleibt unverändert: \(url.path)"
+    case ConversionError.outputParentDoesNotExist(let url):
+        return "Übergeordneter Ausgabeordner fehlt: \(url.path)"
+    case ConversionError.outputInsideInput(let url):
+        return "Der Ausgabeordner darf nicht im Quelldokument liegen: \(url.path)"
+    case InputEnumerationError.noSupportedDocuments(let url):
+        return "Keine unterstützten Dokumente im Ordner: \(url.path)"
+    case ConversionError.unsafeImageReference(let reference):
+        return "Das erzeugte Dokument enthält einen unsicheren Bildverweis: \(reference)"
+    case ConversionError.fileSystemFailure(let detail):
+        return "Dateisystemoperation fehlgeschlagen: \(detail)"
+    case ConversionError.cancelled: return "Umwandlung abgebrochen."
+    case ConversionError.processTimedOut: return "Das Konvertierungswerkzeug hat sein Zeitlimit überschritten."
+    case ConversionError.pandocNotFound: return "Pandoc wurde nicht gefunden. Installiere Pandoc oder gib --pandoc PFAD an."
+    default: return diagnosticText(error.localizedDescription)
+    }
 }

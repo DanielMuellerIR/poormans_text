@@ -77,6 +77,14 @@ internal static partial class PdfNative
     [DllImport(Library, ExactSpelling = true)]
     internal static extern int FPDFPageObj_GetMatrix(IntPtr pageObject, out Matrix matrix);
     [DllImport(Library, ExactSpelling = true)]
+    internal static extern IntPtr FPDFPageObj_GetClipPath(IntPtr item);
+    [DllImport(Library, ExactSpelling = true)]
+    internal static extern int FPDFClipPath_CountPaths(IntPtr clip);
+    [DllImport(Library, ExactSpelling = true)]
+    internal static extern int FPDFClipPath_CountPathSegments(IntPtr clip, int path);
+    [DllImport(Library, ExactSpelling = true)]
+    internal static extern IntPtr FPDFClipPath_GetPathSegment(IntPtr clip, int path, int segment);
+    [DllImport(Library, ExactSpelling = true)]
     internal static extern int FPDFFormObj_CountObjects(IntPtr formObject);
     [DllImport(Library, ExactSpelling = true)]
     internal static extern IntPtr FPDFFormObj_GetObject(IntPtr formObject, int index);

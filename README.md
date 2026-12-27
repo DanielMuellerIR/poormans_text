@@ -12,14 +12,13 @@ command-line tool on macOS, Windows and Linux.
 
 ## Download and install
 
-The [release page](../../releases) lists the available downloads. Version
-0.41.30 adds Windows 11 to the Universal DMG for macOS 13 and later and
-the x86-64 Linux packages. Use the version number of your download in the
-examples below.
+The [release page](../../releases) offers a notarized Universal DMG for macOS 13
+and later, Windows 11 packages for x64 and ARM64, and Linux packages for x86-64.
+Use the version number of your download in the examples below.
 Download the installer or archive and its matching `.sha256` file.
 
 **macOS.** Verify the download with
-`shasum -a 256 -c Poor-Mans-Text-0.41.30.dmg.sha256`. Open the DMG and drag the
+`shasum -a 256 -c Poor-Mans-Text-0.41.31.dmg.sha256`. Open the DMG and drag the
 app to Applications. The app can link its bundled CLI into a directory on
 `PATH`. Pandoc is available from its [official installer](https://pandoc.org/installing.html)
 or through Homebrew. The app offers installation help on startup if Pandoc is
@@ -39,8 +38,8 @@ the installer, verifies it against the signed update information and restarts
 after installation. Update portable copies manually.
 
 **Linux.** Verify the download with `sha256sum -c`. Install the DEB with
-`sudo apt install ./poormans-text_0.41.30-1_amd64.deb`, or install the Arch
-package with `sudo pacman -U ./poormans-text-0.41.30-1-x86_64.pkg.tar.zst`.
+`sudo apt install ./poormans-text_0.41.31-1_amd64.deb`, or install the Arch
+package with `sudo pacman -U ./poormans-text-0.41.31-1-x86_64.pkg.tar.zst`.
 From a portable archive, run `usr/bin/poormans-text-app` for GTK or
 `usr/bin/poormans-text` for the CLI. [Linux dependencies and installation](docs/LINUX-BUILD.md)
 
@@ -81,8 +80,10 @@ any existing result folders stay intact.
 To retry specific files, repeat the batch command with the original inputs in
 the same order and add `--retry-inputs retry.json`. The file must contain a
 nonempty JSON array of absolute paths from the batch. The CLI checks that all
-listed files still belong to the batch before writing any results. The first
-occurrence of each file determines its relative output folder.
+listed files still belong to the batch before writing any results. You can use
+the paths from `results[].input`. If a path matches more than one input, the
+CLI stops before writing anything. The first occurrence of each file determines
+its relative output folder. Skipped source documents remain protected.
 
 Textbundle packages Markdown and assets together. Use `--frontmatter` to include
 available document metadata. `--stdout` emits the Markdown of one document.
@@ -166,7 +167,7 @@ swift test
 
 [macOS build and test guide](docs/BUILD-AND-TEST.md) · [Linux build and packaging](docs/LINUX-BUILD.md) · [Architecture](docs/ARCHITECTURE.md)
 
-Source version **0.41.30**. [Release notes](docs/releases/0.41.30.md) · [Changelog](CHANGELOG.md)
+Source version **0.41.31**. [Release notes](docs/releases/0.41.31.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

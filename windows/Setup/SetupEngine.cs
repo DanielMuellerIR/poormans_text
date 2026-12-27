@@ -615,33 +615,30 @@ internal static class Engine
     {
         // Nach Prozessende führt eine geprüfte Kopie denselben Deinstaller aus.
         // Der Zustands-Hash verhindert, dass sie eine neue Installation entfernt.
-        string script = $$"""
+        SafePaths.Check(Path.GetTempPath());
+        var folder = Directory.CreateTempSubdirectory("pmt-");
+        string worker = Path.Combine(folder.FullName, GuiName);
+        bool copied = false;
+        try
+        {
+            SafePaths.Check(Manager);
+            using (var source = File.OpenRead(Manager))
+            {
+                if (!SameHash(Convert.ToHexString(SHA256.HashData(source)), digest)) throw InvalidState();
+                source.Position = 0;
+                SafePaths.CopyWorker(source, worker);
+                copied = true;
+            }
+            string script = $$"""
             Wait-Process -Id {{Environment.ProcessId}} -ErrorAction SilentlyContinue
             $ErrorActionPreference = 'Stop'
-            $source = {{QuotePowerShell(Manager)}}
             $digest = {{QuotePowerShell(digest)}}
-            $tempRoot = [IO.Path]::GetTempPath().TrimEnd('\')
-            $folder = [IO.Path]::Combine($tempRoot, 'pmt-' + [Guid]::NewGuid().ToString('N'))
-            $temp = [IO.Path]::Combine($folder, {{QuotePowerShell(GuiName)}})
-            $createdFolder = $false
-            $createdFile = $false
+            $folder = {{QuotePowerShell(folder.FullName)}}
+            $temp = {{QuotePowerShell(worker)}}
             try {
-                foreach ($entry in @($source, $tempRoot)) {
-                    for ($path = $entry; $path; $path = [IO.Path]::GetDirectoryName($path)) {
-                        if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
-                    }
+                for ($path = $temp; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+                    if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
                 }
-                $inputFile = [IO.File]::Open($source, 'Open', 'Read', 'Read')
-                try {
-                    if ((Get-FileHash -InputStream $inputFile -Algorithm SHA256).Hash -ne $digest) { exit 1 }
-                    $inputFile.Position = 0
-                    New-Item -ItemType Directory -Path $folder | Out-Null
-                    $createdFolder = $true
-                    $outputFile = [IO.File]::Open($temp, 'CreateNew', 'Write', 'None')
-                    try { $inputFile.CopyTo($outputFile) }
-                    finally { $outputFile.Dispose() }
-                    $createdFile = $true
-                } finally { $inputFile.Dispose() }
                 $guard = [IO.File]::Open($temp, 'Open', 'Read', 'Read')
                 try {
                     if ((Get-FileHash -InputStream $guard -Algorithm SHA256).Hash -ne $digest) { exit 1 }
@@ -649,9 +646,9 @@ internal static class Engine
                     exit $worker.ExitCode
                 } finally { $guard.Dispose() }
             } finally {
-                if ($createdFolder -and [IO.Directory]::Exists($folder) -and
+                if ([IO.Directory]::Exists($folder) -and
                     -not ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint)) {
-                    for ($attempt = 0; $createdFile -and [IO.File]::Exists($temp) -and $attempt -lt 40; $attempt++) {
+                    for ($attempt = 0; [IO.File]::Exists($temp) -and $attempt -lt 40; $attempt++) {
                         try {
                             if ([IO.File]::GetAttributes($temp) -band [IO.FileAttributes]::ReparsePoint) { break }
                             if ((Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash -ne $digest) { break }
@@ -664,7 +661,14 @@ internal static class Engine
                 }
             }
             """;
-        PowerShell(script, keepOpen: false);
+            PowerShell(script, keepOpen: false);
+        }
+        catch
+        {
+            if (copied) _ = SafePaths.RemoveOwnedFile(worker, digest);
+            RemoveEmpty(folder.FullName);
+            throw;
+        }
     }
 
     private static string QuotePowerShell(string value) => "'" + value.Replace("'", "''") + "'";

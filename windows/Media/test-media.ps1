@@ -65,7 +65,7 @@ function New-FormScan([string] $Path) {
     $image = 'FF22' * 32768 + '>'
     $records = @(
         '<< /Type /Catalog /Pages 2 0 R >>'
-        '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
+        '<< /Type /Pages /Kids [3 0 R 4 0 R 11 0 R 13 0 R 15 0 R] /Count 5 >>'
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $resources /Contents 6 0 R >>"
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $resources /Contents 7 0 R >>"
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
@@ -74,6 +74,12 @@ function New-FormScan([string] $Path) {
         (New-PdfStream '/Type /XObject /Subtype /Form /BBox [0 0 500 350] /Matrix [0 1 -1 0 350 0] /Resources << /XObject << /Inner 9 0 R >> >>' '/Inner Do')
         (New-PdfStream '/Type /XObject /Subtype /Form /BBox [0 0 300 200] /Matrix [1.5 0 0 1.5 0 0] /Resources << /XObject << /Scan 10 0 R >> >>' 'q 300 0 0 200 0 0 cm /Scan Do Q')
         (New-PdfStream '/Type /XObject /Subtype /Image /Width 256 /Height 256 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode' $image)
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $resources /Contents 12 0 R >>"
+        (New-PdfStream '' "$heading q 0.8 0 0 0.8 280 20 cm /Outer Do Q")
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $resources /Contents 14 0 R >>"
+        (New-PdfStream '' "$heading q 90 60 40 30 re W n 0.8 0 0 0.8 20 20 cm /Outer Do Q")
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $($resources.Replace('8 0 R','16 0 R')) /Contents 6 0 R >>"
+        (New-PdfStream '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [0 1 -1 0 350 0] /Resources << /XObject << /Inner 9 0 R >> >>' '/Inner Do')
     )
     Write-PdfFixture $Path $records
 }
@@ -210,9 +216,9 @@ try {
     $forms = Join-Path $work 'forms.pdf'
     New-FormScan $forms
     $formHash = (Get-FileHash -LiteralPath $forms).Hash
-    [System.IO.File]::WriteAllText($selection, '[1,2]')
+    [System.IO.File]::WriteAllText($selection, '[1,2,3,4,5]')
     $null = Invoke-Media 'pdf-text' $forms $selection
-    foreach ($number in 1, 2) {
+    foreach ($number in 1..5) {
         $page = Get-Content -Raw "page-$number.json" | ConvertFrom-Json
         Assert-Media ($page.text.Trim() -eq 'Digital heading for the scanned page') 'The digital heading was lost.'
         Assert-Media ($page.hasGraphics -and ($page.scanCandidate -eq ($number -eq 1))) "Invalid scan candidate on Form XObject page $number."

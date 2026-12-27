@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.41.31 — 2026-12-27
+
+- Protect every original input during batch retries, including skipped folders and paths reached through symbolic links.
+- Keep PDF links aligned with their text when removing repeated headers and footers. Account for clipping and nested transforms when detecting scanned pages on Windows.
+- Preserve successful results when retrying failed Windows conversions and report timeouts while checking for LibreOffice.
+- Use the installed Windows version for update checks, recover interrupted downloads and preserve concurrent settings changes.
+- Protect Windows setup and removal against interrupted helper copies and failed unregistration.
+
 ## 0.41.30 — 2026-12-26
 
 - Ship the Windows app, signed update checks and localized command-line help from 0.41.29.

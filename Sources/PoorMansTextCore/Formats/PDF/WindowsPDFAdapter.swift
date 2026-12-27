@@ -155,6 +155,7 @@ struct WindowsPDFAdapter: DocumentConversionAdapter {
             let bounds = pageBounds[offset]
             var embedded = originalText
             var structuredMarkdown: String?
+            var retainedSource: String?
             let cleanup = context.options.pdfRemoveHeadersFooters || context.options.pdfDehyphenate
             if verified[offset] != nil, context.options.pdfLayout == .automatic || cleanup {
                 let lines = filtered[offset]
@@ -177,6 +178,7 @@ struct WindowsPDFAdapter: DocumentConversionAdapter {
                             location: location, kind: .approximation))
                 }
                 if lines.count != original[offset].count {
+                    retainedSource = lines.map(\.text).joined(separator: "\n")
                     diagnostics.append(
                         ConversionWarning(
                             code: "pdf.repeatedMarginRemoved",
@@ -285,7 +287,8 @@ struct WindowsPDFAdapter: DocumentConversionAdapter {
                 keepEmbedded && !embedded.isEmpty
                 ? (structuredMarkdown ?? MarkdownEscaping.literalBlock(embedded)) : ""
             let annotations = try annotationRenderer.render(
-                page.annotations, pageNumber: number, source: page.text, body: body, diagnostics: &diagnostics
+                page.annotations, pageNumber: number, source: page.text, retainedSource: retainedSource,
+                body: body, diagnostics: &diagnostics
             )
             let bodyOffset = markdown.utf8.count + 2
             if !annotations.body.isEmpty {

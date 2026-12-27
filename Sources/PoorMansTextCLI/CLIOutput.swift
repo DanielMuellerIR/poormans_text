@@ -56,6 +56,7 @@ struct JSONResponse: Encodable {
     var documents: [JSONDocument]? = nil
     let metadata: JSONMetadata?
     let error: String?
+    var displayError: String? = nil
 
     init(
         ok: Bool,
@@ -112,8 +113,10 @@ struct JSONResponse: Encodable {
         )
     }
 
-    static func failure(_ error: String) -> JSONResponse {
-        JSONResponse(ok: false, error: error)
+    static func failure(_ error: Error) -> JSONResponse {
+        var response = JSONResponse(ok: false, error: error.localizedDescription)
+        if germanDisplay { response.displayError = diagnosticText(error, german: true) }
+        return response
     }
 }
 
@@ -136,6 +139,7 @@ struct JSONBatchEntry: Encodable {
     var documents: [JSONDocument]? = nil
     let metadata: JSONMetadata?
     let error: String?
+    var displayError: String? = nil
 
     static func success(_ result: ConversionResult) -> JSONBatchEntry {
         JSONBatchEntry(
@@ -158,7 +162,7 @@ struct JSONBatchEntry: Encodable {
         )
     }
 
-    static func failure(_ inputURL: URL, _ error: String) -> JSONBatchEntry {
+    static func failure(_ inputURL: URL, _ error: Error) -> JSONBatchEntry {
         JSONBatchEntry(
             ok: false,
             input: canonicalPath(inputURL),
@@ -167,7 +171,8 @@ struct JSONBatchEntry: Encodable {
             assets: nil,
             warnings: nil,
             metadata: nil,
-            error: error
+            error: error.localizedDescription,
+            displayError: germanDisplay ? diagnosticText(error, german: true) : nil
         )
     }
 }
@@ -295,14 +300,7 @@ func writeError(_ message: String) {
 }
 
 func canonicalPath(_ url: URL) -> String {
-    #if os(Windows)
-    // Fehlerantworten dürfen auch bei abgewiesenen Junctions kein Ziel auflösen.
-    let path = url.standardizedFileURL.path.replacingOccurrences(of: "/", with: "\\")
-    if path.hasPrefix("\\"), path.utf16.dropFirst(2).first == 58 { return String(path.dropFirst()) }
-    return path
-    #else
-    return url.resolvingSymlinksInPath().path
-    #endif
+    EnumeratedInput.reportedPath(url)
 }
 
 enum CLIExitCode: Int32 {

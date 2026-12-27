@@ -15,11 +15,11 @@ internal static class PdfDrawing
     [DllImport(Library, ExactSpelling = true)]
     private static extern IntPtr FPDFPath_GetPathSegment(IntPtr path, int index);
     [DllImport(Library, ExactSpelling = true)]
-    private static extern int FPDFPathSegment_GetType(IntPtr segment);
+    internal static extern int FPDFPathSegment_GetType(IntPtr segment);
     [DllImport(Library, ExactSpelling = true)]
     private static extern int FPDFPathSegment_GetClose(IntPtr segment);
     [DllImport(Library, ExactSpelling = true)]
-    private static extern int FPDFPathSegment_GetPoint(IntPtr segment, out float x, out float y);
+    internal static extern int FPDFPathSegment_GetPoint(IntPtr segment, out float x, out float y);
     [DllImport(Library, ExactSpelling = true)]
     private static extern int FPDFPath_GetDrawMode(IntPtr path, out int fill, out int stroke);
     [DllImport(Library, ExactSpelling = true)]

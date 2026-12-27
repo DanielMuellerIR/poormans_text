@@ -55,6 +55,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
+        CleanUpdateDownloads();
         Title = "Poor Man's Text";
         Width = 620;
         Height = 452;
@@ -557,9 +558,8 @@ public sealed partial class MainWindow : Window
                     .Select(entry => ConversionItem.Parse(entry, "", fallbackError))).ToArray();
             else if (!cancelled || response.Data.IsTrue("ok"))
             {
-                results = results.Concat((retryInputs ?? job.Inputs).Select(input =>
-                    ConversionItem.Parse(response.Data, job.Inputs.Length == 1 && job.Batch && retryInputs == null
-                        ? "" : input, fallbackError))).ToArray();
+                results = [.. results, .. ConversionItem.JobResult(response.Data, job.Batch, job.Inputs[0],
+                    retryInputs, fallbackError)];
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -568,7 +568,8 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception error) when (CliBridge.IsOperationError(error))
         {
-            results = [.. results, ConversionItem.Parse(default, job.Batch ? "" : job.Inputs[0], DescribeError(error))];
+            results = [.. results, .. ConversionItem.JobResult(default, job.Batch, job.Inputs[0],
+                retryInputs, DescribeError(error))];
         }
         finally
         {

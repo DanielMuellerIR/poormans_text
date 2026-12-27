@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Text;
 using System.Windows.Media;
+using ClipGeometry = System.Windows.Media.Geometry;
 using System.Windows.Media.Imaging;
 
 internal sealed unsafe partial class Pdf : IDisposable
@@ -232,19 +233,24 @@ internal sealed unsafe partial class Pdf : IDisposable
             throw new InvalidDataException("A PDF page exceeds its graphics inspection limit.");
         bool graphics = false;
         int remaining = MaximumGraphicsObjects - objects;
-        double minimumArea = (double)PdfNative.FPDF_GetPageWidthF(page) * PdfNative.FPDF_GetPageHeightF(page) * 0.25;
+        if (PdfNative.FPDF_GetPageBoundingBox(page, out var crop) == 0 ||
+            !UsableSize(crop.Right - crop.Left, crop.Top - crop.Bottom)) return (true, false);
+        var bounds = new System.Windows.Rect(crop.Left, crop.Bottom, crop.Right - crop.Left, crop.Top - crop.Bottom);
+        var pageClip = new RectangleGeometry(bounds);
+        double minimumArea = bounds.Width * bounds.Height * 0.25;
+        int clipBudget = MaximumGraphicsObjects;
         for (int index = 0; index < objects; index++)
         {
             IntPtr item = PdfNative.FPDFPage_GetObject(page, index);
             if (item == IntPtr.Zero) continue;
             int type = PdfNative.FPDFPageObj_GetType(item);
             graphics |= type != textObject;
-            if (IsScanCandidate(item, type, Matrix.Identity, depth: 0))
+            if (IsScanCandidate(item, type, Matrix.Identity, pageClip, depth: 0))
                 return (true, true);
         }
         return (graphics, false);
 
-        bool IsScanCandidate(IntPtr item, int type, Matrix parent, int depth)
+        bool IsScanCandidate(IntPtr item, int type, Matrix parent, ClipGeometry visible, int depth)
         {
             if (type != imageObject && (type != formObject || depth >= MaximumFormDepth || remaining == 0))
                 return false;
@@ -253,13 +259,48 @@ internal sealed unsafe partial class Pdf : IDisposable
             // danach folgt die Transformation der übergeordneten Forms.
             Matrix matrix = new(m.A, m.B, m.C, m.D, m.E, m.F);
             matrix.Append(parent);
+            // PDFium liefert den Objektbeschnitt (einschließlich Form-BBox)
+            // im Elternraum. Er gilt für alle darunterliegenden Bilder.
+            static bool Usable(double coordinate) => double.IsFinite(coordinate) && Math.Abs(coordinate) <= 1e6;
+            if (!Usable(matrix.OffsetX) || !Usable(matrix.OffsetY) ||
+                !Usable(matrix.M11) || !Usable(matrix.M12) || !Usable(matrix.M21) || !Usable(matrix.M22) ||
+                (type == imageObject && Math.Abs(matrix.Determinant) < minimumArea)) return false;
+            var clip = PdfNative.FPDFPageObj_GetClipPath(item);
+            int paths = clip == IntPtr.Zero ? 0 : PdfNative.FPDFClipPath_CountPaths(clip);
+            // Bei einem Objekt ohne Clip-Daten liefert PDFium auch für
+            // einen gültigen Handle -1. Der Elternbeschnitt gilt weiter.
+            if (paths > clipBudget) return false;
+            for (int path = 0; path < paths; path++)
+            {
+                int count = PdfNative.FPDFClipPath_CountPathSegments(clip, path);
+                if (count < 3 || count > Math.Min(clipBudget, 1024)) return false;
+                clipBudget -= count;
+                // PDFium veröffentlicht die Füllregel nicht. Wie beim
+                // PDF-Operator W die Windungszahl verwenden.
+                var shape = new StreamGeometry { FillRule = FillRule.Nonzero };
+                using (var context = shape.Open())
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        var segment = PdfNative.FPDFClipPath_GetPathSegment(clip, path, i);
+                        if (segment == IntPtr.Zero || PdfDrawing.FPDFPathSegment_GetPoint(segment, out float x, out float y) == 0)
+                            return false;
+                        var point = parent.Transform(new System.Windows.Point(x, y));
+                        if (!Usable(point.X) || !Usable(point.Y)) return false;
+                        int kind = PdfDrawing.FPDFPathSegment_GetType(segment);
+                        if (kind == 2) context.BeginFigure(point, true, true);
+                        else if (kind == 0 && i > 0) context.LineTo(point, true, false);
+                        else return false; // Unklare Kurven sind kein Scan-Beleg.
+                    }
+                }
+                visible = ClipGeometry.Combine(visible, shape, GeometryCombineMode.Intersect, null);
+                if (visible.IsEmpty()) return false;
+            }
             if (type == imageObject)
             {
-                // PDF-Bilder belegen lokal ein Einheitsquadrat. Aus dessen
-                // transformierten Kanten folgt das achsenparallele Rechteck.
-                double area = (Math.Abs(matrix.M11) + Math.Abs(matrix.M21))
-                    * (Math.Abs(matrix.M12) + Math.Abs(matrix.M22));
-                return minimumArea > 0 && double.IsFinite(area) && area >= minimumArea;
+                var image = new RectangleGeometry(new System.Windows.Rect(0, 0, 1, 1), 0, 0, new MatrixTransform(matrix));
+                double area = ClipGeometry.Combine(visible, image, GeometryCombineMode.Intersect, null).GetArea();
+                return double.IsFinite(area) && area >= minimumArea;
             }
 
             int children = PdfNative.FPDFFormObj_CountObjects(item);
@@ -267,7 +308,7 @@ internal sealed unsafe partial class Pdf : IDisposable
             {
                 remaining--;
                 IntPtr child = PdfNative.FPDFFormObj_GetObject(item, index);
-                if (child != IntPtr.Zero && IsScanCandidate(child, PdfNative.FPDFPageObj_GetType(child), matrix, depth + 1))
+                if (child != IntPtr.Zero && IsScanCandidate(child, PdfNative.FPDFPageObj_GetType(child), matrix, visible, depth + 1))
                     return true;
             }
             return false;

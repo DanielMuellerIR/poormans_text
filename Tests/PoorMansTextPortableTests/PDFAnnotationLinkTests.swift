@@ -3,15 +3,37 @@ import XCTest
 @testable import PoorMansTextCore
 
 final class PDFAnnotationLinkTests: XCTestCase {
-    private func render(_ json: String, source: String, body: String) throws
+    private func render(_ json: String, source: String, retainedSource: String? = nil, body: String) throws
         -> (PDFiumAnnotations.Page, [String])
     {
         let entries = try JSONDecoder().decode([PDFiumAnnotations.Entry].self, from: Data(json.utf8))
         var renderer = PDFiumAnnotations(pageCount: 3, selectedPages: [1, 3])
         var diagnostics = BoundedConversionDiagnostics()
         let result = try renderer.render(
-            entries, pageNumber: 1, source: source, body: body, diagnostics: &diagnostics)
+            entries, pageNumber: 1, source: source, retainedSource: retainedSource, body: body, diagnostics: &diagnostics)
         return (result, diagnostics.result.map(\.code))
+    }
+
+    func testRemovedHeaderCannotLinkNewlyDehyphenatedBody() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 300, height: 500)
+        let lines = zip(["datenbank", "daten-", "bank", "Beleg"], [475, 280, 265, 250]).map {
+            PDFTextLine(text: $0.0, bounds: CGRect(x: 20, y: $0.1, width: 80, height: 12))
+        }
+        let filtered = PDFTextLayout.removingRepeatedMargins([lines, lines], bounds: [bounds, bounds])
+        let source = lines.map(\.text).joined(separator: "\n")
+        for pageLines in filtered {
+            let body = PDFTextLayout.text(pageLines, hardHyphens: true)
+            XCTAssertEqual(body, "datenbank\nBeleg")
+            let (page, codes) = try render(#"""
+                [{"number":1,"subtype":2,"uri":"https://example.test/header","textLines":["datenbank"],
+                  "rectangle":{"x":20,"y":475,"width":80,"height":12},"unsupportedAction":false,"incomplete":false},
+                 {"number":2,"subtype":2,"uri":"https://example.test/body","textLines":["Beleg"],
+                  "rectangle":{"x":20,"y":250,"width":80,"height":12},"unsupportedAction":false,"incomplete":false}]
+                """#, source: source, retainedSource: pageLines.map(\.text).joined(separator: "\n"), body: body)
+            XCTAssertEqual(page.body, "datenbank\n[Beleg](https://example.test/body)")
+            XCTAssertTrue(page.markdown.contains("https://example.test/header"))
+            XCTAssertEqual(codes.filter { $0 == "pdf.linkPreserved" }.count, 1)
+        }
     }
 
     func testInlineLinkAndPassiveMetadataHaveIndependentUTF8Mappings() throws {

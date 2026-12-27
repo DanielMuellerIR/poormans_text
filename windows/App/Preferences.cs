@@ -125,6 +125,8 @@ internal sealed record Preferences
 
     public string Language { get; set; } = "system";
     public string Appearance { get; set; } = "system";
+    private bool savedAutomatic = true;
+    private DateTimeOffset savedCheck;
     public bool AutomaticUpdates { get; set; } = true;
     public DateTimeOffset LastUpdateCheckUtc { get; set; }
     public bool OptionsExpanded { get; set; }
@@ -135,27 +137,60 @@ internal sealed record Preferences
 
     internal static Preferences Load()
     {
-        try
-        {
-            if (File.Exists(FileName) && new FileInfo(FileName).Length <= 64 * 1024)
-                return JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FileName)) ?? new();
-        }
+        try { return ReadSettings(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             System.Diagnostics.Trace.TraceWarning(error.Message);
+            return new();
         }
-        return new();
+    }
+
+    private static Preferences ReadSettings()
+    {
+        if (!File.Exists(FileName) || new FileInfo(FileName).Length > 64 * 1024) return new();
+        using var stream = File.Open(FileName, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var settings = JsonSerializer.Deserialize<Preferences>(stream) ?? new();
+        settings.RememberUpdates();
+        return settings;
+    }
+
+    private void RememberUpdates()
+    {
+        savedAutomatic = AutomaticUpdates;
+        savedCheck = LastUpdateCheckUtc;
+    }
+
+    private static FileStream LockSettings()
+    {
+        Directory.CreateDirectory(SettingsDirectory);
+        var path = Path.Combine(SettingsDirectory, "settings.lock");
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException error) when ((error.HResult & 0xffff) == 32 && attempt < 50) { Thread.Sleep(10); }
+        }
     }
 
     internal void Save()
     {
-        Directory.CreateDirectory(SettingsDirectory);
+        using var guard = LockSettings();
+        // Änderungen anderer Instanzen bleiben erhalten, auch wenn dieses
+        // Fenster erst später geschlossen wird oder nur die Prüfung startet.
+        Preferences current;
+        try { current = ReadSettings(); }
+        catch (JsonException) { current = new(); }
+        var snapshot = this with
+        {
+            AutomaticUpdates = AutomaticUpdates == savedAutomatic ? current.AutomaticUpdates : AutomaticUpdates,
+            LastUpdateCheckUtc = LastUpdateCheckUtc == savedCheck ? current.LastUpdateCheckUtc : LastUpdateCheckUtc,
+        };
         var temporary = Path.Combine(SettingsDirectory, $"settings-{Guid.NewGuid():N}.tmp");
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                JsonSerializer.Serialize(stream, this);
+                JsonSerializer.Serialize(stream, snapshot);
             File.Move(temporary, FileName, overwrite: true);
+            RememberUpdates();
         }
         finally
         {

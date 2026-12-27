@@ -50,13 +50,20 @@ public struct DocumentConverter: Sendable {
         // Format und würde sonst pro Format erneut im Dateisystem gesucht.
         var checked = [ExternalTool: Bool]()
         return supportedFormatDescriptors.map { descriptor in
+            let adapter = adapters.first { $0.supportedFormats.contains(descriptor.format) }
+            #if os(Windows)
+            // Writer ist zugleich Werkzeug und Backend. Ein fehlgeschlagener
+            // Aufruf gilt für diesen Katalog, aber nicht für spätere Abfragen.
+            let writer = descriptor.requiredTools.contains(.windowsWord)
+            let writerReason = writer ? adapter?.unavailableReason(for: descriptor.format) : nil
+            if writer { checked[.windowsWord] = writerReason == nil }
+            #endif
             let missing = descriptor.requiredTools.filter { tool in
                 if let known = checked[tool] { return !known }
                 let available = resolver.isAvailable(tool)
                 checked[tool] = available
                 return !available
             }
-            let adapter = adapters.first { $0.supportedFormats.contains(descriptor.format) }
             var availableDescriptor = descriptor
             #if os(Windows)
             let backendReason: String?
@@ -76,6 +83,8 @@ public struct DocumentConverter: Sendable {
                         !["heic", "webp"].contains($0) || optional.contains($0)
                     },
                     containerKind: descriptor.containerKind, requiredTools: descriptor.requiredTools)
+            } else if writer {
+                backendReason = writerReason
             } else {
                 backendReason = adapter?.unavailableReason(for: descriptor.format)
             }
@@ -553,9 +562,7 @@ public struct DocumentConverter: Sendable {
             throw ConversionError.invalidInput(
                 inputURL, format: format, reason: "EPUB chapter selection can only be used with EPUB input")
         }
-        if detected.adapter.unavailableReason(for: format) != nil {
-            throw PlatformBackendUnavailable(format.rawValue.uppercased())
-        }
+        try detected.adapter.requireAvailable(for: format)
         #if os(Linux)
         let required =
             detected.adapter.supportedFormatDescriptors.first { $0.format == format }?.requiredTools ?? []
@@ -729,8 +736,8 @@ public struct DocumentConverter: Sendable {
         for adapter in adapters {
             if let descriptor = adapter.supportedFormatDescriptors.first(where: {
                 $0.fileExtensions.contains(inputURL.pathExtension.lowercased())
-            }), adapter.unavailableReason(for: descriptor.format) != nil {
-                throw PlatformBackendUnavailable(descriptor.format.rawValue.uppercased())
+            }) {
+                try adapter.requireAvailable(for: descriptor.format)
             }
         }
 
@@ -884,11 +891,18 @@ protocol DocumentConversionAdapter: Sendable {
 
     func inspectInput(at inputURL: URL) throws -> AdapterInputDetection
     func unavailableReason(for format: InputFormat) -> String?
+    func requireAvailable(for format: InputFormat) throws
     func convert(_ context: AdapterConversionContext) throws -> StagedConversionResult
 }
 
 extension DocumentConversionAdapter {
     func unavailableReason(for format: InputFormat) -> String? { nil }
+
+    func requireAvailable(for format: InputFormat) throws {
+        if unavailableReason(for: format) != nil {
+            throw PlatformBackendUnavailable(format.rawValue.uppercased())
+        }
+    }
 
     var supportedFormats: Set<InputFormat> {
         Set(supportedFormatDescriptors.map(\.format))

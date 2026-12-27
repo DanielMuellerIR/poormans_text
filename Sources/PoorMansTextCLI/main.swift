@@ -296,12 +296,11 @@ do {
     // bisherige Einzelweg mit unveränderter Antwort — darauf verlässt sich
     // Fastra. Alles andere ist ein Mehrfachlauf mit Listenantwort.
     if arguments.inputURLs.count > 1 || enumerator.isSearchableDirectory(firstInputURL) {
-        var inputs = try enumerator.enumerate(arguments.inputURLs, cancellation: cancellation)
-        if let list = arguments.retryInputsURL {
-            inputs = try EnumeratedInput.retrySubset(inputs, matching: list)
-        }
+        let inputs = try enumerator.enumerate(arguments.inputURLs, cancellation: cancellation)
+        let selected = try arguments.retryInputsURL.map { try EnumeratedInput.retrySubset(inputs, matching: $0) }
         exit(
-            try convertBatch(inputs, arguments: arguments, options: options, cancellation: cancellation)
+            try convertBatch(selected ?? inputs, protecting: selected == nil ? [] : inputs.map(\.url),
+                arguments: arguments, options: options, cancellation: cancellation)
                 .rawValue)
     }
 
@@ -341,13 +340,11 @@ do {
         if isReceiptExtraction {
             exit(try writeReceiptCLIError(error, cancellation: cancellation))
         }
-        let message = error.localizedDescription
-
         // Der Vorabscan kennt den Ausgabemodus auch bei einem Parserfehler.
         if parsedArguments.json {
-            try writeJSON(JSONResponse.failure(message))
+            try writeJSON(JSONResponse.failure(error))
         } else {
-            writeError(message)
+            writeError(diagnosticText(error, german: germanCLI))
             if error is CLIArgumentError {
                 writeDiagnostic("\n\(usage)\n")
             }

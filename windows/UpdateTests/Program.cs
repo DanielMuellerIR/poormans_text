@@ -14,6 +14,15 @@ static async Task Reject(Func<Task> action)
     throw new Exception("Ungültiges Update akzeptiert.");
 }
 
+if (args is ["--interrupt", var directory])
+{
+    using var download = new UpdateDownload(directory);
+    using var output = download.CreateFile();
+    output.Write("partial"u8);
+    output.Flush(true);
+    Environment.Exit(0); // beendet ohne Dispose der beiden Handles
+}
+
 using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 string pinned = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
 byte[] fixture = "Setup-Test"u8.ToArray();
@@ -25,6 +34,47 @@ byte[] Signed(string version, bool tamper = false)
     var signature = key.SignData(payload, HashAlgorithmName.SHA256);
     if (tamper) payload[10] ^= 1;
     return JsonSerializer.SerializeToUtf8Bytes(new { payload, signature });
+}
+var running = typeof(WindowsUpdate).Assembly.GetName().Version!.ToString(3);
+foreach (var foreign in new[] { "0.0.1", "99.99.99" })
+{
+    string? Registration(string name) => name == "InstallLocation" ? "Install" : foreign;
+    var current = WindowsUpdate.InstalledVersion(Registration, Path.Combine("Install", "PoorMansText.exe"));
+    Require(current == running);
+    Require(WindowsUpdate.Verify(Signed(running), current!, "x64", pinned) == null);
+    Require(WindowsUpdate.Verify(Signed("2.0.0"), current!, "x64", pinned) != null);
+    Require(WindowsUpdate.InstalledVersion(Registration, "Portable.exe") == null);
+}
+if (OperatingSystem.IsWindows())
+{
+    var folder = Directory.CreateTempSubdirectory("pmt-update-test-");
+    try
+    {
+        var foreign = Path.Combine(folder.FullName, $"setup-{Guid.NewGuid():N}.exe");
+        File.WriteAllText(foreign, "foreign");
+        using var active = new UpdateDownload(folder.FullName);
+        using (var stream = active.CreateFile()) stream.Write("active"u8);
+        using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false, ArgumentList = { "--interrupt", folder.FullName }
+        })!;
+        Require(child.WaitForExit(15000) && child.ExitCode == 0);
+        Require(folder.GetFiles("*.exe").Length == 3);
+        UpdateDownload.CleanAbandoned(folder.FullName);
+        Require(folder.GetFiles("*.exe").Length == 2 && folder.GetFiles("*.pending").Length == 1);
+        Require(File.ReadAllText(active.FileName) == "active" && File.ReadAllText(foreign) == "foreign");
+        using (var verified = active.OpenVerifiedIdentity()) Require(verified.Length == 6);
+        var replaced = new UpdateDownload(folder.FullName);
+        using (var stream = replaced.CreateFile()) stream.Write("same"u8);
+        File.Move(replaced.FileName, replaced.FileName + ".old");
+        File.WriteAllText(replaced.FileName, "same");
+        try { using var wrong = replaced.OpenVerifiedIdentity(); throw new Exception("Fremde Datei akzeptiert."); }
+        catch (IOException) { }
+        replaced.Dispose();
+        Require(folder.GetFiles("*.pending").Length == 1);
+        Require(File.ReadAllText(replaced.FileName) == "same");
+    }
+    finally { folder.Delete(true); }
 }
 var data = Signed("1.2.10");
 WindowsUpdate? Check(byte[] bytes, string arch = "x64") => WindowsUpdate.Verify(bytes, "1.2.9", arch, pinned);

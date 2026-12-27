@@ -10,6 +10,12 @@ internal sealed record UpdatePackage(long Size, string Sha256);
 internal sealed record WindowsUpdate(string Version, string Architecture, UpdatePackage Package)
 {
     internal const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBs0r8iyPI3PB10WkNgf75ckK2rgWztu5fokf4hemyDJ6AKTzgCyds4bdnfWsXltUOYfPUcAM3U5qm1v94Gsm4w==";
+    // DisplayVersion in der Registry kann von Dritten geändert worden sein.
+    internal static string? InstalledVersion(Func<string, string?> registration, string? processPath) =>
+        registration("InstallLocation") is { } directory &&
+        Path.Combine(directory, "PoorMansText.exe").Equals(processPath, StringComparison.OrdinalIgnoreCase)
+            ? typeof(WindowsUpdate).Assembly.GetName().Version!.ToString(3) : null;
+
     private const string Releases = "https://github.com/DanielMuellerIR/poormans_text/releases/";
     private sealed record Envelope(byte[] Payload, byte[] Signature);
     private sealed record Manifest(string Schema, string Version, UpdatePackage X64, UpdatePackage Arm64);
@@ -88,10 +94,9 @@ internal sealed record WindowsUpdate(string Version, string Architecture, Update
         return Verify(bytes.ToArray(), installed, architecture, PublicKey);
     }
 
-    internal async Task DownloadAsync(string path, IProgress<int> progress, CancellationToken token)
+    internal async Task DownloadAsync(Stream output, IProgress<int> progress, CancellationToken token)
     {
         var url = new Uri($"{Releases}download/v{Version}/Poor-Mans-Text-{Version}-windows-{Architecture}-Setup.exe");
-        using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true);
         await FetchAsync(url, output, Package.Size, token, progress);
     }
 

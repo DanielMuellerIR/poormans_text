@@ -16,6 +16,9 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SetupTests" />
+  </ItemGroup>
   <ItemGroup Condition="'$(PayloadZip)' != ''">
     <EmbeddedResource Include="$(PayloadZip)" LogicalName="PoorMansText.Setup.Payload.zip" />
   </ItemGroup>

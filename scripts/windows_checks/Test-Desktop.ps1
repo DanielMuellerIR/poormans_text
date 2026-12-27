@@ -1011,6 +1011,67 @@ function Test-SetupWindow {
     }
 }
 
+function Test-BatchRetry {
+    $base = Join-Path $privateRun 'retry'
+    $first = Join-Path $base 'First'
+    $second = Join-Path $base 'Second'
+    $settings = Join-Path $base 'Settings'
+    foreach ($path in @($first, $second, $settings)) { [void][IO.Directory]::CreateDirectory($path) }
+    [IO.File]::WriteAllText((Join-Path $settings 'settings.json'), '{"Language":"de"}')
+    [IO.File]::WriteAllText((Join-Path $first 'A.csv'), "Name,Value`nAlpha,42`n")
+    $launch = [Diagnostics.ProcessStartInfo]::new($resolvedExe, ('"{0}" "{1}"' -f $first, $second))
+    $launch.UseShellExecute = $false
+    $launch.WorkingDirectory = [IO.Path]::GetDirectoryName($resolvedExe)
+    $launch.EnvironmentVariables['PMT_SETTINGS_DIRECTORY'] = $settings
+    $launch.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $base 'WebView'
+    $app = [Diagnostics.Process]::Start($launch)
+    try {
+        [void]$app.Handle
+        $main = Wait-Observation $app 'Auftrag mit leerem Ordner' { Find-Window $app 'mainWindow' }
+        [void](Wait-Observation $app 'Auftrag wiederholbar' { Find-Control $main 'retryConversion' })
+        $message = Find-Control -Window $main -Name 'Konvertierungsfehler'
+        $detail = (Get-Pattern $message ([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value
+        Assert-Check ($detail -like 'Keine unterstützten Dokumente im Ordner:*Second*') 'Falsche Ordnerdiagnose.'
+        [IO.File]::WriteAllText((Join-Path $second 'B.csv'), "Name,Value`nBeta,17`n")
+        $blocked = [IO.Directory]::CreateDirectory((Join-Path $second 'B-markdown'))
+        Invoke-Control $main 'retryConversion'
+        [void](Wait-Observation $app 'Teilerfolg' { Find-Control $main 'retryFailedInputs' })
+        $done = Join-Path $first 'A-markdown\A.md'
+        $hash = (Get-FileHash -LiteralPath $done).Hash
+        $blocked.Delete()
+        # Eine Datei anstelle des Einstellungsordners verhindert die neue Liste.
+        $backup = Join-Path $base 'Saved'
+        [IO.Directory]::Move($settings, $backup)
+        [IO.File]::WriteAllText($settings, 'blocked')
+        try {
+            Invoke-Control $main 'retryFailedInputs'
+            [void](Wait-Observation $app 'Wiederholung nach Schreibfehler' {
+                $list = Find-Control $main 'batchResults'
+                if (!$list -or !(Find-Control $main 'retryFailedInputs')) { return $false }
+                $rows = $list.FindAll([System.Windows.Automation.TreeScope]::Children,
+                    [System.Windows.Automation.Condition]::TrueCondition)
+                $rows.Count -eq 2 -and $rows[0].Current.Name -like 'A.csv.*' -and
+                    $rows[1].Current.Name -like 'B.csv.*Settings*'
+            })
+            Save-WindowPng $main $app (Join-Path $evidence 'de-retry.png')
+        }
+        finally {
+            [IO.File]::Delete($settings)
+            [IO.Directory]::Move($backup, $settings)
+        }
+        Invoke-Control $main 'retryFailedInputs'
+        [void](Wait-Observation $app 'erfolgreicher Restauftrag' {
+            (Find-Control $main 'batchResults') -and !(Find-Control $main 'retryFailedInputs') -and
+                [IO.File]::Exists((Join-Path $second 'B-markdown\B.md'))
+        })
+        Assert-Check ((Get-FileHash -LiteralPath $done).Hash -eq $hash) 'Früherer Erfolg verändert.'
+    }
+    finally {
+        try { Close-OwnedApp $app }
+        finally { $app.Dispose() }
+    }
+}
+
 function Test-Language {
     param([string]$Language, [hashtable]$Labels, [string]$Appearance)
     $variant = "$Language-$Appearance"
@@ -1355,6 +1416,7 @@ try {
         }
     }
     else {
+        if (!$SelectionFixtures -and !$SelectionProfileOnly) { Test-BatchRetry }
         $cases = foreach ($mode in @('light', 'dark')) {
             if ($Theme -ne 'both' -and $Theme -ne $mode) { continue }
             Test-Language 'de' $labelsDe $mode

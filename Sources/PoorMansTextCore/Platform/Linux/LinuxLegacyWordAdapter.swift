@@ -17,12 +17,11 @@ enum LinuxDOCBackend: LibreOfficeDOCBackend {
         }) == true
     }
 
-    static func unavailableReason() -> String? {
+    static func requireAvailable() throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/libreoffice") else {
-            return PlatformBackendUnavailable("LibreOffice DOC").localizedDescription
+            throw PlatformBackendUnavailable("LibreOffice DOC")
         }
-        return isPythonUNOAvailable()
-            ? nil : PlatformBackendUnavailable("Python UNO DOC").localizedDescription
+        guard isPythonUNOAvailable() else { throw PlatformBackendUnavailable("Python UNO DOC") }
     }
 
     static func withTemporaryDirectory<T>(_ body: (URL) throws -> T) throws -> T {

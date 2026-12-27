@@ -140,7 +140,7 @@ struct PDFAdapter: DocumentConversionAdapter {
             let annotations = PDFAnnotations(document: document, selectedPages: Set(extracted.pageNumbers))
             markdown = try renderedMarkdown(
                 from: extracted.pages, pageNumbers: extracted.pageNumbers, sourceURL: context.inputURL,
-                isStructured: extracted.isStructured, annotations: annotations)
+                isStructured: extracted.isStructured, retainedSources: extracted.retainedSources, annotations: annotations)
             annotationWarnings = annotations.warnings
         } catch {
             throw ConversionError.invalidInput(
@@ -408,11 +408,13 @@ struct PDFAdapter: DocumentConversionAdapter {
                     ConversionWarning.pdfOCRFailed.at(ConversionLocation(page: plan.index + 1)))
             }
         }
+        var retainedSources: [Int: String] = [:]
         if options.pdfRemoveHeadersFooters {
             try ConversionExecution.check()
             let filtered = PDFTextLayout.removingRepeatedMargins(pages, bounds: bounds)
             for index in pages.indices where structuredPages[index] == nil {
                 if filtered[index].count != pages[index].count {
+                    retainedSources[index] = filtered[index].map(\.text).joined(separator: "\n")
                     diagnostics.append(
                         ConversionWarning(
                             code: "pdf.repeatedMarginRemoved",
@@ -458,7 +460,7 @@ struct PDFAdapter: DocumentConversionAdapter {
             pages: textPages, pageNumbers: indices.map { $0 + 1 }, usedOCR: !plans.isEmpty,
             hadOCRFailure: failed,
             hasPageWithoutText: textPages.contains { $0.isEmpty }, diagnostics: diagnostics.result,
-            isStructured: true)
+            isStructured: true, retainedSources: retainedSources)
     }
 
     static func standardOCRLines(_ recognition: TextRecognition, original: [PDFTextLine], bounds: CGRect)
@@ -712,7 +714,7 @@ struct PDFAdapter: DocumentConversionAdapter {
 
     private func renderedMarkdown(
         from pages: [String], pageNumbers: [Int], sourceURL: URL, isStructured: Bool,
-        annotations: PDFAnnotations
+        retainedSources: [Int: String], annotations: PDFAnnotations
     ) throws -> String {
         var markdown = ""
         var markdownBytes = 0
@@ -726,7 +728,7 @@ struct PDFAdapter: DocumentConversionAdapter {
                 text.isEmpty
                 ? "_No text could be extracted from this page._"
                 : (isStructured ? text : MarkdownEscaping.literalBlock(text))
-            let content = try annotations.render(original, pageNumber: pageNumbers[index])
+            let content = try annotations.render(original, pageNumber: pageNumbers[index], retainedSource: retainedSources[index])
             let offset = markdownBytes
             let prefix =
                 "\n\n"
@@ -770,6 +772,7 @@ struct PDFAdapter: DocumentConversionAdapter {
         let hasPageWithoutText: Bool
         var diagnostics: [ConversionWarning] = []
         var isStructured: Bool = false
+        var retainedSources: [Int: String] = [:]
     }
 
     private struct OCRPlan {

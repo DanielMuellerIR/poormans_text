@@ -29,6 +29,8 @@ try
     Compare("Standard", defaults, modified);
     Compare("Büro", modified, defaults);
     CheckInputKinds();
+    CheckJobErrors();
+    if (OperatingSystem.IsWindows()) CheckParallelSettings();
     CheckConversionOverrides();
     Console.WriteLine("Profiländerungen, Profil-Rundläufe, Eingabearten und Optionen bei der Konvertierung geprüft.");
 }
@@ -151,4 +153,32 @@ JsonElement Run(string[] arguments)
         throw new InvalidDataException($"Profilaufruf fehlgeschlagen ({process.ExitCode}). {output}");
     using var result = JsonDocument.Parse(output);
     return result.RootElement.Clone();
+}
+
+void CheckJobErrors()
+{
+    var failure = JsonSerializer.SerializeToElement(new { ok = false, error = "Empty folder", displayError = "Leerer Ordner" });
+    var job = ConversionItem.JobResult(failure, true, "Folder1", null, "Fallback");
+    if (job is not [{ Ok: false, Input: "", Error: "Leerer Ordner" }])
+        throw new InvalidDataException("Der Ordnerfehler wurde zum Dokumentfehler.");
+    string[] pending = ["A.csv", "B.csv"];
+    var retry = ConversionItem.JobResult(default, true, "Folder1", pending, "Disk full");
+    if (!retry.Select(item => item.Input).SequenceEqual(pending) || retry.Any(item => item.Ok || item.Error != "Disk full"))
+        throw new InvalidDataException("Offene Dokumente beim Wiederholen verloren.");
+}
+
+void CheckParallelSettings()
+{
+    Environment.SetEnvironmentVariable("PMT_SETTINGS_DIRECTORY", root.CreateSubdirectory("Settings").FullName);
+    var first = Preferences.Load();
+    var second = Preferences.Load();
+    var stale = Preferences.Load();
+    first.AutomaticUpdates = false;
+    first.Save();
+    second.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
+    second.Save();
+    stale.Save();
+    var saved = Preferences.Load();
+    if (saved.AutomaticUpdates || saved.LastUpdateCheckUtc != second.LastUpdateCheckUtc)
+        throw new InvalidDataException("Eine andere Instanz hat die Update-Einstellungen überschrieben.");
 }

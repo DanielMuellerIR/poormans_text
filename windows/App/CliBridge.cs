@@ -205,6 +205,16 @@ internal sealed record ConversionItem(
     bool Ok, string Input, string? OutputDirectory, string? MarkdownFile, string? ReportFile,
     string[] Warnings, int AssetCount, ConversionDocument[] Documents, string? Error, JsonElement Json)
 {
+    // Ohne Einzelergebnisse gehört der Fehler zum gesamten Auftrag. Nur bei
+    // einem gefilterten Folgeversuch sind die offenen Dokumentpfade bekannt.
+    internal static ConversionItem[] JobResult(JsonElement data, bool batch, string firstInput,
+        string[]? retryInputs, string error)
+    {
+        if (!batch) return [Parse(data, firstInput, error)];
+        var failure = Parse(data, "", error) with { Input = "" };
+        return retryInputs == null ? [failure] : retryInputs.Select(path => failure with { Input = path }).ToArray();
+    }
+
     internal static ConversionItem Parse(JsonElement data, string fallbackInput, string fallbackError)
     {
         var output = data.String("outputDirectory");
@@ -221,7 +231,7 @@ internal sealed record ConversionItem(
                 .Select(document => new ConversionDocument(
                     document.Number("sourceIndex"), document.String("title") ?? "",
                     document.String("markdownFile")!)).ToArray() : [],
-            ok ? null : data.String("error") ?? fallbackError, data);
+            ok ? null : data.String("displayError") ?? data.String("error") ?? fallbackError, data);
     }
 
     private static bool IsInside(string root, string? file)

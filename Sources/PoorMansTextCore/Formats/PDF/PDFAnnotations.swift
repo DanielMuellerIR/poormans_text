@@ -39,7 +39,7 @@ final class PDFAnnotations {
         hasAnnotations = selectedPages.contains { document.page(at: $0 - 1)?.annotations.isEmpty == false }
     }
 
-    func render(_ markdown: String, pageNumber: Int) throws -> Page {
+    func render(_ markdown: String, pageNumber: Int, retainedSource: String? = nil) throws -> Page {
         guard let page = document.page(at: pageNumber - 1) else {
             throw ImportFailure("an annotated PDF page is missing")
         }
@@ -166,7 +166,7 @@ final class PDFAnnotations {
                 candidates.append(.init(entry: entries.count - 1, labels: labels, target: target))
             }
         }
-        let linked = try links.bind(candidates, source: sourceText, markdown: markdown)
+        let linked = try links.bind(candidates, source: sourceText, retainedSource: retainedSource, markdown: markdown)
         var output = ImportTextBuilder(maximumBytes: 128 * 1_024 * 1_024)
         try output.append(linked.markdown)
         var mappings: [Mapping] = []

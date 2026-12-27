@@ -119,12 +119,22 @@ python scripts/windows_checks/verify_pdf_links.py $cli
 python scripts/windows_checks/verify_receipts.py $cli
 python scripts/windows_checks/verify_ocr.py $cli
 dotnet run --project windows/ProfileTests/ProfileTests.csproj -- $cli
+dotnet run --project windows/UpdateTests
+dotnet run --project windows/SetupTests
 dotnet run --project windows/ClipboardTests/ClipboardTests.csproj -- $flatRtfd
 .\windows\Media\test-media.ps1 -MediaExecutable "$bin\Media\pmt-media.exe" -CliExecutable $cli
 .\windows\Word\test-legacy-doc.ps1 -Cli $cli -Pandoc "$bin\Pandoc\pandoc.exe"
 .\scripts\windows_checks\Test-Desktop.ps1 -AppExe "$bin\PoorMansText.exe" -TestRoot $testRoot -ReceiptPdf $receiptPdf
 .\windows\Setup\Test-Setup.ps1 -Setup $olderInstaller -Upgrade $newerInstaller -PortableZip $newerZip
 ```
+
+`UpdateTests` prüft unter Windows auch den Abbruch eines Downloadprozesses,
+den Schutz aktiver und ausgetauschter Dateien und den Versionsvergleich bei
+abweichenden Registrierungswerten. `SetupTests` prüft Kopierabbruch, gesperrte
+Löschvormerkung und fehlgeschlagenes Austragen in einem temporären Verzeichnis.
+Beide Prüfungen benötigen keine Installation. Der reguläre Desktop-Test wiederholt
+einen Auftrag nach einem leeren Eingabeordner und nach einer nicht beschreibbaren
+Wiederholungsliste. Er prüft dabei auch den Erhalt der erfolgreichen Ausgabe.
 
 `ProfileTests` verwendet dieselben Einstellungen wie die WPF-App und ein
 temporäres Profilverzeichnis. Der Test läuft auch mit .NET 10 und der aus

@@ -80,7 +80,7 @@ internal static class SafePaths
         return handle.IsInvalid && Marshal.GetLastWin32Error() is 32 or 33 or 1224;
     }
 
-    internal static Removal RemoveOwnedFile(string path, string expected, Action? beforeDelete = null)
+    internal static Removal RemoveOwnedFile(string path, string expected, Action? afterMark = null)
     {
         try { Check(path); }
         catch (UnsafePathException) { return Removal.Changed; }
@@ -93,8 +93,8 @@ internal static class SafePaths
         // Fehlendes FileShare.Write/Delete verhindert Änderungen nach der Prüfung.
         // Den Manager bis zum Austragen exklusiv gegen Start und Austausch
         // sperren. Eine laufende EXE lehnt bereits den Schreibzugriff ab.
-        uint access = GenericRead | Delete | (beforeDelete == null ? 0u : GenericWrite);
-        using var handle = CreateFileW(path, access, beforeDelete == null ? ShareRead : 0u, IntPtr.Zero,
+        uint access = GenericRead | Delete | (afterMark == null ? 0u : GenericWrite);
+        using var handle = CreateFileW(path, access, afterMark == null ? ShareRead : 0u, IntPtr.Zero,
             OpenExisting, FileOpenReparsePoint | FileBackupSemantics, IntPtr.Zero);
         if (handle.IsInvalid)
         {
@@ -119,14 +119,54 @@ internal static class SafePaths
             if (!string.Equals(Convert.ToHexString(SHA256.HashData(stream)), expected, StringComparison.OrdinalIgnoreCase))
                 return Removal.Changed;
 
-            beforeDelete?.Invoke();
             uint delete = 1;
-            if (SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 4))
+            if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 4))
+                // Auch eine gemappte EXE kann nach erfolgreichem Öffnen
+                // erst die Löschvormerkung mit ERROR_ACCESS_DENIED abweisen.
+                return Marshal.GetLastWin32Error() is 5 or 32 or 33 or 1224 ? Removal.InUse : Removal.Unavailable;
+            try
+            {
+                afterMark?.Invoke();
                 return Removal.Removed;
-            return Marshal.GetLastWin32Error() is 32 or 33 or 1224 ? Removal.InUse : Removal.Unavailable;
+            }
+            catch
+            {
+                // Schlägt das Austragen fehl, den Manager am noch offenen,
+                // exklusiven Handle für den nächsten Versuch erhalten.
+                delete = 0;
+                if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 4))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                throw;
+            }
         }
         catch (IOException) { return Removal.Unavailable; }
         catch (UnauthorizedAccessException) { return Removal.Unavailable; }
+    }
+
+    internal static void CopyWorker(Stream source, string destination)
+    {
+        Check(destination);
+        using var handle = CreateFileW(destination, GenericWrite | Delete, 0, IntPtr.Zero,
+            1 /* CREATE_NEW */, FileOpenReparsePoint, IntPtr.Zero);
+        if (handle.IsInvalid)
+            throw new IOException("Cannot create the temporary setup file.",
+                new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+        using var output = new FileStream(handle, FileAccess.Write, bufferSize: 1);
+        try
+        {
+            source.CopyTo(output);
+            output.Flush(flushToDisk: true);
+        }
+        catch
+        {
+            // Auch eine unvollständige Kopie gehört uns. Ihr Pfad darf nach
+            // dem Schließen des Handles nicht zum Löschen verwendet werden.
+            uint delete = 1;
+            if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 4))
+                throw new IOException("Cannot remove the partial setup file.",
+                    new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+            throw;
+        }
     }
 
     private const uint GenericRead = 0x80000000;

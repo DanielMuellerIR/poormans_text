@@ -4,7 +4,7 @@ import Foundation
 typealias WindowsLegacyWordAdapter = LibreOfficeLegacyWordAdapter<WindowsDOCBackend>
 
 extension LibreOfficeLegacyWordAdapter where Backend == WindowsDOCBackend {
-    static var isAvailable: Bool { WindowsDOCBackend.unavailableReason() == nil }
+    static var isAvailable: Bool { (try? WindowsDOCBackend.requireAvailable()) != nil }
 }
 
 enum WindowsDOCBackend: LibreOfficeDOCBackend {
@@ -37,28 +37,24 @@ enum WindowsDOCBackend: LibreOfficeDOCBackend {
 
     private static let availability = AvailabilityProbe()
 
-    static func unavailableReason() -> String? {
+    static func requireAvailable() throws {
         let unavailable = PlatformBackendUnavailable("isolated LibreOffice DOC")
-        do {
-            let available = try availability.evaluate {
-                guard let runtime = findRuntime() else {
-                    throw PlatformBackendUnavailable("LibreOffice with Python UNO DOC")
-                }
-                return try withTemporaryDirectory { directory in
-                    // Der explizite Eltern-Token hält den Probe-Timeout lokal.
-                    let result = try run(
-                        runtime, arguments: ["--probe"], in: directory,
-                        cancellation: ConversionExecution.current?.cancellation, timeout: 45)
-                    if result.status == 124 { throw ConversionError.processTimedOut }
-                    guard result.status == 0 else { throw unavailable }
-                    return try JSONDecoder().decode(ProbeReceipt.self, from: Data(result.standardOutput.utf8))
-                        .writer
-                }
+        let available = try availability.evaluate {
+            guard let runtime = findRuntime() else {
+                throw PlatformBackendUnavailable("LibreOffice with Python UNO DOC")
             }
-            return available ? nil : unavailable.localizedDescription
-        } catch {
-            return error.localizedDescription
+            return try withTemporaryDirectory { directory in
+                // Der explizite Eltern-Token hält den Probe-Timeout lokal.
+                let result = try run(
+                    runtime, arguments: ["--probe"], in: directory,
+                    cancellation: ConversionExecution.current?.cancellation, timeout: 45)
+                if result.status == 124 { throw ConversionError.processTimedOut }
+                guard result.status == 0 else { throw unavailable }
+                return try JSONDecoder().decode(ProbeReceipt.self, from: Data(result.standardOutput.utf8))
+                    .writer
+            }
         }
+        guard available else { throw unavailable }
     }
 
     static func withTemporaryDirectory<T>(_ body: (URL) throws -> T) throws -> T {

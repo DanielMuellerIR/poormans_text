@@ -106,34 +106,8 @@ public sealed partial class MainWindow
         AddSpaced(dropContent, next, 18);
     }
 
-    private string ConversionMessage(string? error)
-    {
-        if (string.IsNullOrEmpty(error))
-            return T("Conversion failed", "Konvertierung fehlgeschlagen");
-        // Die CLI liefert das englische Diagnoseformat auch bei deutscher
-        // Oberfläche. Pfade und unbekannte Werkzeugmeldungen bleiben erhalten.
-        if (T("en", "de") != "de")
-            return error;
-        foreach (var (prefix, translation) in ConversionMessages)
-            if (error.StartsWith(prefix, StringComparison.Ordinal))
-                return translation + error[prefix.Length..];
-        return error;
-    }
-
-    private static readonly (string Prefix, string Translation)[] ConversionMessages =
-    [
-        ("Unsupported input format: ", "Nicht unterstütztes Eingabeformat: "),
-        ("Input does not exist: ", "Eingabe nicht vorhanden: "),
-        ("Output already exists and will not be overwritten: ", "Die Ausgabe existiert bereits und wird nicht überschrieben: "),
-        ("The output parent directory does not exist: ", "Der übergeordnete Ausgabeordner existiert nicht: "),
-        ("The output directory must not be inside the source document: ", "Der Ausgabeordner darf nicht im Quelldokument liegen: "),
-        ("The folder contains no supported documents: ", "Der Ordner enthält keine unterstützten Dokumente: "),
-        ("The generated document contains an unsafe image reference: ", "Das erzeugte Dokument enthält einen unsicheren Bildverweis: "),
-        ("File-system operation failed: ", "Dateisystemoperation fehlgeschlagen: "),
-        ("The conversion tool exceeded its time limit.", "Das Konvertierungswerkzeug hat sein Zeitlimit überschritten."),
-        ("Conversion cancelled.", "Konvertierung abgebrochen."),
-        ("Pandoc was not found. Install Pandoc or pass --pandoc PATH.", "Pandoc wurde nicht gefunden. Installiere Pandoc oder gib --pandoc PFAD an."),
-    ];
+    private string ConversionMessage(string? error) =>
+        string.IsNullOrEmpty(error) ? T("Conversion failed", "Konvertierung fehlgeschlagen") : error;
 
     private void RenderFailure(ConversionItem failure)
     {

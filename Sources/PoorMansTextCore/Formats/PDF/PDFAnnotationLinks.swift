@@ -22,7 +22,7 @@ struct PDFAnnotationLinks {
 
     private var searchBytes = 0
 
-    mutating func bind(_ candidates: [Candidate], source: String, markdown: String) throws
+    mutating func bind(_ candidates: [Candidate], source: String, retainedSource: String? = nil, markdown: String) throws
         -> (markdown: String, mappings: [Mapping])
     {
         guard !candidates.isEmpty, !markdown.isEmpty else { return (markdown, []) }
@@ -31,7 +31,7 @@ struct PDFAnnotationLinks {
             try ConversionExecution.check()
             var proposals: [Replacement] = []
             for label in candidate.labels {
-                guard let range = try matchedRange(label, source: source, markdown: markdown) else { break }
+                guard let range = try matchedRange(label, source: source, retainedSource: retainedSource, markdown: markdown) else { break }
                 proposals.append(
                     .init(entry: candidate.entry, range: range, label: label, target: candidate.target))
             }
@@ -70,19 +70,22 @@ struct PDFAnnotationLinks {
         return (output.value, mappings)
     }
 
-    private mutating func matchedRange(_ label: String, source: String, markdown: String) throws -> Range<
+    private mutating func matchedRange(_ label: String, source: String, retainedSource: String? = nil, markdown: String) throws -> Range<
         String.Index
     >? {
         var candidates = Set([MarkdownEscaping.inlineLiteral(label), MarkdownEscaping.literalBlock(label)])
         if label.split(whereSeparator: \.isWhitespace).joined(separator: " ") == label {
             candidates.insert(MarkdownEscaping.heading(label))
         }
-        let needed = source.utf8.count + markdown.utf8.count * candidates.count
+        let needed = source.utf8.count + (retainedSource?.utf8.count ?? 0) + markdown.utf8.count * candidates.count
         // Nach dem Suchbudget bleibt das Ziel separat erhalten; wiederholte
         // Fundstellensuche darf nicht quadratisch über große Seiten laufen.
         guard needed <= 512 * 1_024 * 1_024 - searchBytes else { return nil }
         searchBytes += needed
         guard uniqueRange(label, in: source) != nil else { return nil }
+        // Eine entfernte Randzeile darf nicht auf einen erst durch die
+        // Silbentrennung entstandenen Treffer im Fließtext umgebogen werden.
+        if let retainedSource, uniqueRange(label, in: retainedSource) == nil { return nil }
         let ranges = Set(candidates.compactMap { uniqueRange($0, in: markdown) })
         guard ranges.count == 1, let range = ranges.first else { return nil }
         // Ein Ausrufezeichen unmittelbar vor dem Ersatz erzeugt ein Bild.

@@ -31,12 +31,26 @@ public sealed partial class MainWindow
         {
             using var registration = Registry.CurrentUser.OpenSubKey(
                 @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PoorMansText");
-            if (registration?.GetValue("InstallLocation") is string directory &&
-                Path.Combine(directory, "PoorMansText.exe").Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
-                return registration.GetValue("DisplayVersion") as string;
+            return WindowsUpdate.InstalledVersion(name => registration?.GetValue(name) as string, Environment.ProcessPath);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
         return null;
+    }
+
+    private static void CleanUpdateDownloads()
+    {
+        if (InstalledVersion() == null) return;
+        try
+        {
+            var folder = Path.Combine(InstallRoot, "Updates");
+            if (!Directory.Exists(folder)) return;
+            CheckLocalPath(folder);
+            UpdateDownload.CleanAbandoned(folder);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning(error.Message);
+        }
     }
 
     private void AddUpdateMenu(MenuItem file)
@@ -154,20 +168,21 @@ public sealed partial class MainWindow
         };
         dialog.Loaded += async (_, _) =>
         {
-            string? download = null;
             bool success = false;
             try
             {
                 CheckLocalPath(InstallRoot);
                 var folder = Directory.CreateDirectory(Path.Combine(InstallRoot, "Updates")).FullName;
                 CheckLocalPath(folder);
-                download = Path.Combine(folder, $"setup-{Guid.NewGuid():N}.exe");
-                await update.DownloadAsync(download, new Progress<int>(p => bar.Value = p), cancel.Token);
+                using var owner = new UpdateDownload(folder);
+                var download = owner.FileName;
+                await using (var output = owner.CreateFile())
+                    await update.DownloadAsync(output, new Progress<int>(p => bar.Value = p), cancel.Token);
                 label.Text = T("Verifying download…", "Download wird geprüft…");
                 CheckLocalPath(folder);
                 if (File.GetAttributes(download).HasFlag(FileAttributes.ReparsePoint))
                     throw new InvalidDataException();
-                using var file = new FileStream(download, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+                using var file = owner.OpenVerifiedIdentity();
                 await update.VerifyFileAsync(file, cancel.Token);
                 cancel.Token.ThrowIfCancellationRequested();
                 if (InstalledVersion() != current || !CanOpen)
@@ -196,11 +211,6 @@ public sealed partial class MainWindow
             }
             finally
             {
-                if (download != null)
-                {
-                    try { File.Delete(download); }
-                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-                }
                 done = true;
                 dialog.DialogResult = success;
             }

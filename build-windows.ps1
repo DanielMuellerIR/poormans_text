@@ -108,6 +108,9 @@ try {
     if ($Test) { Invoke-Checked 'swift.exe' (@('test') + $swiftArgs) }
     if (!$CliOnly) {
         $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+        $versionText = Get-Content -Raw -LiteralPath (Join-Path $source 'Sources\PoorMansTextCore\ProductInfo.swift')
+        if ($versionText -notmatch 'static let version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Invalid product version.' }
+        $version = $Matches[1]
         # Ein Release darf keine ältere WPF-Assembly übernehmen, wenn
         # Quellarchive identische Änderungszeiten mitbringen.
         $artifacts = Join-Path $build ('dotnet-' + [Guid]::NewGuid().ToString('N'))
@@ -115,7 +118,7 @@ try {
             foreach ($project in 'App\PoorMansText.csproj','Media\PMTMedia.csproj') {
                 $out = Join-Path $build ("publish\$Configuration\" + (Split-Path -Parent $project))
                 Invoke-Checked 'dotnet.exe' @('publish',(Join-Path $source "windows\$project"),'-c',$Configuration,
-                    '-r',"win-$Architecture",'--self-contained','true','-p:DebugType=none','-o',$out,'--artifacts-path',$artifacts)
+                    '-r',"win-$Architecture",'--self-contained','true','-p:DebugType=none',"-p:Version=$version",'-o',$out,'--artifacts-path',$artifacts)
             }
         } finally {
             if (Test-Path -LiteralPath $artifacts) { Remove-Item -LiteralPath $artifacts -Recurse -Force }

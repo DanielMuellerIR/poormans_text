@@ -30,7 +30,10 @@ system profiling is switched off. Automatic checks can be turned off in Terminal
 with `defaults write org.poormanstext.PoorMansText SUEnableAutomaticChecks -bool NO`;
 the "Check for Updates …" menu item then still works on demand.
 
-An explicitly requested Pandoc installation starts Homebrew, which contacts
+On Linux, conversion uses local tools. Package installation and updates use
+the selected distribution channel or package manager.
+
+An explicitly requested Pandoc installation on macOS starts Homebrew, which contacts
 its package and download servers. Document contents are not passed to that
 installation. Conversion itself does not load remote document resources.
 
@@ -73,7 +76,10 @@ sich im Terminal mit
 abschalten; der Menüpunkt „Check for Updates …" funktioniert dann weiterhin auf
 Wunsch.
 
-Eine ausdrücklich angeforderte Pandoc-Installation startet Homebrew und dessen
+Unter Linux verwendet die Konvertierung lokale Werkzeuge. Installation und
+Updates laufen über den gewählten Paketkanal oder die Paketverwaltung.
+
+Eine ausdrücklich angeforderte Pandoc-Installation unter macOS startet Homebrew und dessen
 Zugriffe auf Paket- und Downloadserver. Dokumentinhalte werden dieser Installation
 nicht übergeben. Die Konvertierung lädt keine entfernten Dokumentressourcen.
 

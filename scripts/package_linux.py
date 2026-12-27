@@ -25,6 +25,14 @@ parser.add_argument('--sign-key', type=fingerprint, help='Explicit full GPG fing
 args = parser.parse_args()
 arch_gui_dependencies = 'depend = gtk4>=4.12\ndepend = dconf' if args.with_gui else ''
 repo = Path(__file__).resolve().parent.parent
+# Auch bei --no-build stammen die Lizenztexte aus derselben Datei wie im
+# Mac-Paket. Die Prüfsumme schützt vor einer unvollständigen Quelldatei.
+markdown_source = repo / 'App/Markdown-LICENSES.txt'
+if markdown_source.is_symlink() or not markdown_source.is_file():
+    raise SystemExit('Missing or irregular App/Markdown-LICENSES.txt')
+markdown_licenses = markdown_source.read_bytes()
+if hashlib.sha256(markdown_licenses).hexdigest() != 'a2fef753c8e54fa2a004c113fe832f242dd19ce70752af7122a822690c40ffee':
+    raise SystemExit('Unexpected App/Markdown-LICENSES.txt. Check Swift Markdown and swift-cmark notices before updating the checksum.')
 if not args.no_build:
     subprocess.run([str(repo / 'build.sh'), *(['--with-gui'] if args.with_gui else []), args.configuration], check=True)
 build_lock = os.open(repo / '.build/linux-build.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -152,6 +160,9 @@ try:
                 if path.is_symlink() or not (path.is_dir() or path.is_file()):
                     raise SystemExit('Unexpected runtime file type: ' + str(path.relative_to(runtime)))
             shutil.copytree(runtime, destination, ignore=lambda path, names: sorted(set(names) & excluded_runtime_roots) if Path(path) == runtime else [])
+            license_dir = destination / 'licenses'
+            license_dir.mkdir(exist_ok=True)
+            (license_dir / markdown_source.name).write_bytes(markdown_licenses)
             for path in [destination, *destination.rglob('*')]:
                 path.chmod(0o755 if path.is_dir() or path.parent in [destination / 'bin', destination / 'ui'] and path.name in ['poormans-text', 'poormans-text-app', 'poormans-text-process-guard'] else 0o644)
             launch = stage / 'usr/bin/poormans-text'

@@ -53,8 +53,8 @@ Die CLI-Hilfe folgt ebenfalls der Systemsprache. Mit der Umgebungsvariable
 `PMT_LANGUAGE=de` oder `PMT_LANGUAGE=en` kannst du sie gezielt umschalten.
 Technische Diagnosen, Werkzeugmeldungen und Protokollwerte können englisch bleiben.
 
-Die macOS-App prüft über Sparkle einen signierten Update-Feed. Download und
-Installation bestätigst du in der App. [Datenschutz und Update-Einstellungen](PRIVACY.md)
+Die Konvertierung läuft lokal. Die macOS-App prüft über Sparkle einen signierten
+Update-Feed. Download und Installation bestätigst du in der App. [Datenschutz und Update-Einstellungen](PRIVACY.md)
 
 ## Dokument umwandeln
 
@@ -76,8 +76,8 @@ poormans-text --stdout Tabelle.csv
 Für eine einzelne Eingabe entsteht üblicherweise ein Ordner wie
 `Bericht-markdown/Bericht.md` neben der Quelle. Bilder und Anhänge werden neben
 dem Markdown abgelegt. Ordner werden nach unterstützten Dateien durchsucht.
-Der Stapellauf bildet die Unterordner im Ziel ab. Jedes Ergebnis wird erst
-nach vollständiger Konvertierung veröffentlicht. Originaldateien und vorhandene
+Der Stapellauf bildet die Unterordner im Ziel ab. Erst nach der vollständigen Konvertierung schreibt das Programm das Ergebnis
+an den endgültigen Zielort. Originaldateien und vorhandene
 Ergebnisordner bleiben erhalten.
 
 Um nur bestimmte Dateien zu wiederholen, gib die ursprünglichen Eingaben in
@@ -154,28 +154,30 @@ gefundenen Wörter anhand ihrer Position auf der Seite. **Maske anwenden**
 überträgt eine vorhandene Maske auf mehrere PDFs.
 
 ```sh
+mkdir -p Ergebnisse
 poormans-text extract --mask rechnungsmaske.json --output-dir Ergebnisse Rechnung-4711.pdf Rechnung-4712.pdf
 ```
 
-Editor und CLI verwenden auf beiden Betriebssystemen dieselben Masken. Die
-Extraktion liest eingebetteten PDF-Text und markiert fehlende oder mehrdeutige
-Felder zur Prüfung. [Belegmasken, manuelle Korrekturen und Stapel-JSON](docs/RECEIPT-EXTRACTION.md)
+Editor und CLI verwenden unter macOS, Windows und Linux dasselbe JSON-Format
+für Masken. Die Extraktion liest die Textebene des PDFs und markiert fehlende
+oder mehrdeutige Felder. Ein reiner Scan braucht zuerst eine Textebene. [Belegmasken, manuelle Korrekturen und Stapel-JSON](docs/RECEIPT-EXTRACTION.md)
 
 ## Bauen und testen
 
-Für den Quellcode ist Swift ab Version 6.2 nötig. Der GTK-Build auf Linux
-braucht zusätzlich Rust und die GTK-Entwicklungspakete.
+Unter macOS brauchst du Swift ab Version 6.2. Der GTK-Build unter Linux
+benötigt zusätzlich Rust und die GTK-Entwicklungspakete. Für Windows brauchst
+du das Swift-SDK für Windows, .NET und die Visual Studio C++ Build Tools.
 
 ```sh
 swift test
 ./build.sh
 ```
 
-[macOS-Build und Tests](docs/BUILD-AND-TEST.md) · [Linux-Build und Paketierung](docs/LINUX-BUILD.md) · [Architektur](docs/ARCHITECTURE.md)
+[macOS-Build und Tests](docs/BUILD-AND-TEST.md) · [Linux-Build und Paketierung](docs/LINUX-BUILD.md) · [Windows-Build und Tests](docs/WINDOWS-BUILD.md) · [Architektur](docs/ARCHITECTURE.md)
 
 Quellversion **0.41.32**. [Versionshinweise](docs/releases/0.41.32.md) · [Änderungsprotokoll](CHANGELOG.md)
 
 ## Lizenz
 
-**WTFPL**, Version 2. [LICENSE](LICENSE) enthält die Projektlizenz und Hinweise
-zu Abhängigkeiten.
+Für das Projekt gilt die [WTFPL, Version 2](LICENSE). Mitgelieferte Komponenten
+stehen in den [Drittanbieterhinweisen](THIRD-PARTY-NOTICES.md).

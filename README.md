@@ -29,7 +29,7 @@ its SHA-256 hash using `Get-FileHash`. Setup installs the app and CLI for your
 account. Windows may show an unknown publisher because the EXE has no
 Authenticode signature. For portable use, extract the entire ZIP into a new
 folder. Both packages include Pandoc.
-[Installation and portable use](windows/Setup/README.md) · [Build and tests](docs/WINDOWS-BUILD.md)
+[Installation and portable use (German)](windows/README.md) · [Build and tests](docs/WINDOWS-BUILD.md)
 
 The Windows app uses German for a German display language and English otherwise.
 Press **F10 → File → Settings** to override it. In **File** you can also turn off
@@ -52,8 +52,9 @@ The CLI help also follows the system language. Set the environment variable
 `PMT_LANGUAGE=de` or `PMT_LANGUAGE=en` to override it. Technical diagnostics,
 tool messages and protocol values may remain in English.
 
-The macOS app checks a signed update feed through Sparkle. You confirm any
-download or installation. See [privacy and update settings](PRIVACY.md).
+Conversion runs locally. The macOS app checks a signed update feed through
+Sparkle. You confirm any download or installation. See [privacy and update
+settings](PRIVACY.md).
 
 ## Convert a document
 
@@ -74,7 +75,7 @@ poormans-text --stdout table.csv
 A single input normally produces a sibling like `Report-markdown/Report.md`.
 Images and attachments are stored alongside the Markdown. A folder input
 searches for supported documents and mirrors its subfolders in the batch output.
-Each result is published only after conversion finishes. The source bytes and
+The app or CLI writes each completed result to its final location. The source bytes and
 any existing result folders stay intact.
 
 To retry specific files, repeat the batch command with the original inputs in
@@ -148,28 +149,32 @@ matched words against their positions on each page. **Apply Mask** uses an
 existing mask across multiple PDFs.
 
 ```sh
+mkdir -p Results
 poormans-text extract --mask invoice-mask.json --output-dir Results Invoice-4711.pdf Invoice-4712.pdf
 ```
 
-The editor and CLI use the same masks on both platforms. Extraction reads
-embedded PDF text and reports missing or ambiguous fields for review.
+The editor and CLI use the same JSON mask format on macOS, Windows and Linux.
+Extraction reads the PDF text layer and flags missing or ambiguous fields for
+review. A PDF made entirely of scanned images needs a text layer before you can
+use a mask.
 [Receipt masks, manual corrections and batch JSON](docs/RECEIPT-EXTRACTION.md)
 
 ## Build and test
 
-Build from source with Swift 6.2 or later. Linux GTK builds also require Rust
-and the GTK development packages.
+On macOS, build from source with Swift 6.2 or later. Linux GTK builds also
+require Rust and the GTK development packages. Windows builds require the Swift
+SDK for Windows, .NET and Visual Studio C++ Build Tools.
 
 ```sh
 swift test
 ./build.sh
 ```
 
-[macOS build and test guide](docs/BUILD-AND-TEST.md) · [Linux build and packaging](docs/LINUX-BUILD.md) · [Architecture](docs/ARCHITECTURE.md)
+[macOS build and test guide](docs/BUILD-AND-TEST.md) · [Linux build and packaging](docs/LINUX-BUILD.md) · [Windows build and tests](docs/WINDOWS-BUILD.md) · [Architecture](docs/ARCHITECTURE.md)
 
 Source version **0.41.32**. [Release notes](docs/releases/0.41.32.md) · [Changelog](CHANGELOG.md)
 
 ## License
 
-**WTFPL**, Version 2. See [LICENSE](LICENSE) for the project license and dependency
-notices.
+The project is licensed under the [WTFPL, Version 2](LICENSE). See
+[third-party notices](THIRD-PARTY-NOTICES.md) for included components.

@@ -24,9 +24,9 @@ und gehören nicht mehr zur offenen Roadmap:
 | --- | --- |
 | Präsentationen | Nativer PPTX/PPTM/POTX- und ODP-Import mit Text, Tabellen, Notizen, Bildern, Hyperlinks und Folienauswahl. [Details](PRESENTATION-IMPORT.md) |
 | Notebooks | IPYNB übernimmt Markdown, Code, gespeicherte Textausgaben und Bilder; Code wird nicht ausgeführt. [Details](NOTEBOOK-IMPORT.md) |
-| Standardausgabe | `--stdout` gibt ein einzelnes Dokument nach temporärer Konvertierung aus. Assets bleiben nicht erhalten; Sammlungen werden abgewiesen. stdin ist kein Eingabeweg. [CLI-Vertrag](../README.de.md#frontmatter-textbundle-und-standardausgabe) |
-| Metadaten | `--frontmatter` schreibt verfügbare Quellmetadaten als YAML; JSON enthält sie auch ohne diesen Schalter. [CLI-Vertrag](../README.de.md#frontmatter-textbundle-und-standardausgabe) |
-| Mail und Notizen | EML/EMLX und MSG sowie MBOX-/Apple-Mail- und ENEX-Sammlungen werden mit ihren jeweiligen Grenzen unterstützt. [Mail](../README.de.md#e-mail-import), [MBOX](MBOX.md), [ENEX](ENEX.md) |
+| Standardausgabe | `--stdout` gibt ein einzelnes Dokument nach temporärer Konvertierung aus. Assets bleiben nicht erhalten; Sammlungen werden abgewiesen. stdin ist kein Eingabeweg. [CLI-Nutzung](../README.de.md#dokument-umwandeln) |
+| Metadaten | `--frontmatter` schreibt verfügbare Quellmetadaten als YAML; JSON enthält sie auch ohne diesen Schalter. [CLI-Nutzung](../README.de.md#dokument-umwandeln) |
+| Mail und Notizen | EML/EMLX und MSG sowie MBOX-/Apple-Mail- und ENEX-Sammlungen werden mit ihren jeweiligen Grenzen unterstützt. [Formate](../README.de.md#unterstützte-eingaben), [MBOX](MBOX.md), [ENEX](ENEX.md) |
 
 Weitere vorhandene Funktionen sind EPUB-Import mit Kapitelauswahl,
 DOCX-Kommentare und wählbare Textänderungen, PDF-Anmerkungen, benannte Profile,

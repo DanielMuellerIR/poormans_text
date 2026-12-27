@@ -54,8 +54,16 @@ und sein Paket unter `.build/linux-runtime`. Darin liegen die echte CLI und der
 Prozessguard nebeneinander. Swift-Laufzeitbibliotheken sowie benötigte XML-/ICU-
 und Bildbibliotheken werden für den Start ohne Swift-SDK mitgeliefert.
 glibc und der ELF-Loader bleiben Systemabhängigkeiten.
-Vorhandene Lizenz-/Hinweisdateien der Systembibliotheken, Swift-Laufzeit und
-SwiftPM-Abhängigkeiten liegen unter `licenses`. Die [Paketprüfung zur Veröffentlichung](releases/0.41.24-verification.md)
+Der Paketbau legt vorhandene Hinweise zur Swift-Laufzeit, zu mitgelieferten
+Systembibliotheken sowie zu Swift Crypto und Swift ASN.1 unter `licenses` ab.
+Beim Erstellen der vier Distributionspakete ergänzt der Paketbau auch mit
+`--no-build` die [Lizenztexte zu Swift Markdown und swift-cmark](../App/Markdown-LICENSES.txt).
+Sie liegen im Paket unter `usr/lib/poormans-text/licenses/Markdown-LICENSES.txt`.
+Bei einem Versionswechsel die Texte mit den in `Package.linux.resolved`
+festgelegten Quellen vergleichen und bei Änderungen die SHA-256-Prüfsumme
+in [package_linux.py](../scripts/package_linux.py) aktualisieren.
+[Weitere Drittanbieterhinweise](../THIRD-PARTY-NOTICES.md)
+Die [Paketprüfung zur Veröffentlichung](releases/0.41.24-verification.md)
 belegt isolierte Installations- und Paketläufe. Die
 öffentliche Modellverteilung benötigt weiterhin eine eigene Lizenzfreigabe.
 
@@ -206,7 +214,8 @@ Der Paketprüflauf für alle vier Formate lautet:
 python3 scripts/linux_checks/verify_packages.py --packages .build/meine-linux-pakete --packager scripts/package_linux.sh
 ```
 
-Die Paketprüfung entpackt die Archive und startet die enthaltene CLI. Die
+Die Paketprüfung entpackt jedes Archiv, vergleicht `Markdown-LICENSES.txt`
+bytegenau mit der Quelldatei, prüft die Dateirechte und startet die enthaltene CLI. Die
 [Veröffentlichungsprüfung](releases/0.41.24-verification.md) umfasst zusätzlich
 native Paketmanager und die Desktop-App.
 

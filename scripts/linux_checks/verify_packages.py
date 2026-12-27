@@ -115,6 +115,16 @@ for package, kind in files.items():
         for directory in ["usr", "usr/bin", "usr/lib", "usr/share", "usr/share/doc"]:
             assert stat.S_IMODE((destination / directory).stat().st_mode) == 0o755
         packaged_runtime = destination / "usr/lib/poormans-text"
+        markdown_notice = packaged_runtime / "licenses/Markdown-LICENSES.txt"
+        original_notice = packager.parent.parent / "App/Markdown-LICENSES.txt"
+        if (
+            markdown_notice.is_symlink()
+            or not markdown_notice.is_file()
+            or stat.S_IMODE(markdown_notice.stat().st_mode) != 0o644
+            or not markdown_notice.stat().st_size
+            or markdown_notice.read_bytes() != original_notice.read_bytes()
+        ):
+            raise SystemExit(f"{package.name}: missing or invalid Markdown-LICENSES.txt")
         assert not (packaged_runtime / "structured-ocr").exists(), (
             "Optional models leaked into base package"
         )
@@ -147,6 +157,7 @@ for package, kind in files.items():
             "sha256": expected,
             "version": version,
             "publicFileModes": True,
+            "markdownLicensesSHA256": digest(markdown_notice),
             "relocatedUnicodeLauncher": True,
             "actualCSVConversion": True,
             "sourceAndOutputHashes": True,

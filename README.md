@@ -176,5 +176,5 @@ Source version **0.41.32**. [Release notes](docs/releases/0.41.32.md) · [Change
 
 ## License
 
-The project is licensed under the [WTFPL, Version 2](LICENSE). See
-[third-party notices](THIRD-PARTY-NOTICES.md) for included components.
+Poor Man’s Text uses the **WTFPL**, Version 2. See [LICENSE](LICENSE) for the full text.
+The [third-party notices](THIRD-PARTY-NOTICES.md) cover bundled components.

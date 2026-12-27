@@ -179,5 +179,6 @@ Quellversion **0.41.32**. [Versionshinweise](docs/releases/0.41.32.md) · [Ände
 
 ## Lizenz
 
-Für das Projekt gilt die [WTFPL, Version 2](LICENSE). Mitgelieferte Komponenten
-stehen in den [Drittanbieterhinweisen](THIRD-PARTY-NOTICES.md).
+Für Poor Man’s Text gilt die **WTFPL**, Version 2. Der vollständige Text steht in
+[LICENSE](LICENSE). Für mitgelieferte Komponenten gelten die jeweiligen
+[Drittanbieterhinweise](THIRD-PARTY-NOTICES.md).

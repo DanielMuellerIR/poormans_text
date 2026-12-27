@@ -164,8 +164,10 @@ func diagnosticText(_ error: Error, german: Bool) -> String {
     case ConversionError.fileSystemFailure(let detail):
         return "Dateisystemoperation fehlgeschlagen: \(detail)"
     case ConversionError.cancelled: return "Umwandlung abgebrochen."
-    case ConversionError.processTimedOut: return "Das Konvertierungswerkzeug hat sein Zeitlimit überschritten."
-    case ConversionError.pandocNotFound: return "Pandoc wurde nicht gefunden. Installiere Pandoc oder gib --pandoc PFAD an."
+    case ConversionError.processTimedOut:
+        return "Das Konvertierungswerkzeug hat sein Zeitlimit überschritten."
+    case ConversionError.pandocNotFound:
+        return "Pandoc wurde nicht gefunden. Installiere Pandoc oder gib --pandoc PFAD an."
     default: return diagnosticText(error.localizedDescription)
     }
 }

@@ -166,7 +166,8 @@ final class PDFAnnotations {
                 candidates.append(.init(entry: entries.count - 1, labels: labels, target: target))
             }
         }
-        let linked = try links.bind(candidates, source: sourceText, retainedSource: retainedSource, markdown: markdown)
+        let linked = try links.bind(
+            candidates, source: sourceText, retainedSource: retainedSource, markdown: markdown)
         var output = ImportTextBuilder(maximumBytes: 128 * 1_024 * 1_024)
         try output.append(linked.markdown)
         var mappings: [Mapping] = []

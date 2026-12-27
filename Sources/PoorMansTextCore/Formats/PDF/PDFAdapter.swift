@@ -140,7 +140,8 @@ struct PDFAdapter: DocumentConversionAdapter {
             let annotations = PDFAnnotations(document: document, selectedPages: Set(extracted.pageNumbers))
             markdown = try renderedMarkdown(
                 from: extracted.pages, pageNumbers: extracted.pageNumbers, sourceURL: context.inputURL,
-                isStructured: extracted.isStructured, retainedSources: extracted.retainedSources, annotations: annotations)
+                isStructured: extracted.isStructured, retainedSources: extracted.retainedSources,
+                annotations: annotations)
             annotationWarnings = annotations.warnings
         } catch {
             throw ConversionError.invalidInput(
@@ -728,7 +729,8 @@ struct PDFAdapter: DocumentConversionAdapter {
                 text.isEmpty
                 ? "_No text could be extracted from this page._"
                 : (isStructured ? text : MarkdownEscaping.literalBlock(text))
-            let content = try annotations.render(original, pageNumber: pageNumbers[index], retainedSource: retainedSources[index])
+            let content = try annotations.render(
+                original, pageNumber: pageNumbers[index], retainedSource: retainedSources[index])
             let offset = markdownBytes
             let prefix =
                 "\n\n"

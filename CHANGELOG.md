@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## 0.41.31 — 2026-12-27
+## 0.41.32 — 2026-12-27
+
+- Ship the batch, PDF and Windows fixes from 0.41.31 after correcting Swift formatting in the release build.
+
+## 0.41.31 — Release candidate
 
 - Protect every original input during batch retries, including skipped folders and paths reached through symbolic links.
 - Keep PDF links aligned with their text when removing repeated headers and footers. Account for clipping and nested transforms when detecting scanned pages on Windows.

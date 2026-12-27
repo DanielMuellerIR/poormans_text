@@ -66,7 +66,8 @@ struct PDFiumAnnotations {
     static func anchor(_ page: Int) -> String { "pmt-pdf-page-\(page)" }
 
     mutating func render(
-        _ entries: [Entry], pageNumber: Int, source: String = "", retainedSource: String? = nil, body: String = "",
+        _ entries: [Entry], pageNumber: Int, source: String = "", retainedSource: String? = nil,
+        body: String = "",
         diagnostics: inout BoundedConversionDiagnostics
     ) throws -> Page {
         guard entries.count <= remainingEntries else {
@@ -95,7 +96,8 @@ struct PDFiumAnnotations {
                 candidates.append(.init(entry: index, labels: lines, target: target))
             }
         }
-        let linked = try links.bind(candidates, source: source, retainedSource: retainedSource, markdown: body)
+        let linked = try links.bind(
+            candidates, source: source, retainedSource: retainedSource, markdown: body)
         let bound = Set(linked.mappings.map(\.entry))
         var output = ImportTextBuilder(maximumBytes: remainingBytes)
         var mappings: [(location: ConversionLocation, offset: Int, length: Int)] = []

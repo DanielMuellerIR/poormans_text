@@ -297,11 +297,15 @@ do {
     // Fastra. Alles andere ist ein Mehrfachlauf mit Listenantwort.
     if arguments.inputURLs.count > 1 || enumerator.isSearchableDirectory(firstInputURL) {
         let inputs = try enumerator.enumerate(arguments.inputURLs, cancellation: cancellation)
-        let selected = try arguments.retryInputsURL.map { try EnumeratedInput.retrySubset(inputs, matching: $0) }
+        let selected = try arguments.retryInputsURL.map {
+            try EnumeratedInput.retrySubset(inputs, matching: $0)
+        }
         exit(
-            try convertBatch(selected ?? inputs, protecting: selected == nil ? [] : inputs.map(\.url),
-                arguments: arguments, options: options, cancellation: cancellation)
-                .rawValue)
+            try convertBatch(
+                selected ?? inputs, protecting: selected == nil ? [] : inputs.map(\.url),
+                arguments: arguments, options: options, cancellation: cancellation
+            )
+            .rawValue)
     }
 
     let destination =

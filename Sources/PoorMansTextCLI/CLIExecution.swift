@@ -60,7 +60,8 @@ func batchDestination(for input: EnumeratedInput, outputRoot: URL?, options: Con
 }
 
 func convertBatch(
-    _ inputs: [EnumeratedInput], protecting sources: [URL], arguments: ParsedArguments, options: ConversionOptions,
+    _ inputs: [EnumeratedInput], protecting sources: [URL], arguments: ParsedArguments,
+    options: ConversionOptions,
     cancellation: ConversionCancellationToken
 ) throws -> CLIExitCode {
     let requests = inputs.map {

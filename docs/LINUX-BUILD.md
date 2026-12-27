@@ -1,7 +1,7 @@
 # Linux-Installation und Build
 
 Die GTK-App und die CLI für Linux x86-64 stehen im
-[GitHub-Release](https://github.com/DanielMuellerIR/poormans_text/releases/latest) als Debian-Paket, Arch-Paket
+[GitHub-Release](https://github.com/DanielMuellerIR/poormans_text/releases/tag/linux-v0.41.33) als Debian-Paket, Arch-Paket
 und portable TAR- und ZIP-Archive bereit. Die Paket- und Desktop-Abläufe
 wurden auf Linux Mint 22.2 unter Cinnamon/X11 und auf CachyOS unter KDE/Wayland
 geprüft. Mint und Ubuntu benötigen glibc 2.39 oder neuer. Bei den portablen

@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.41.33 — 2026-12-28 (Linux)
+
+- Include the Swift Markdown and swift-cmark license texts in the Debian, Arch,
+  TAR and ZIP packages.
+
 ## 0.41.32 — 2026-12-27
 
 - Ship the batch, PDF and Windows fixes from 0.41.31 after correcting Swift formatting in the release build.

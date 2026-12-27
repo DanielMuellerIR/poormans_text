@@ -12,8 +12,9 @@ command-line tool on macOS, Windows and Linux.
 
 ## Download and install
 
-The [release page](../../releases) offers a notarized Universal DMG for macOS 13
-and later, Windows 11 packages for x64 and ARM64, and Linux packages for x86-64.
+The [macOS and Windows release](../../releases/latest) offers a notarized Universal
+DMG for macOS 13 and later, and Windows 11 packages for x64 and ARM64.
+The [Linux release](../../releases/tag/linux-v0.41.33) offers packages for x86-64.
 Use the version number of your download in the examples below.
 Download the installer or archive and its matching `.sha256` file.
 
@@ -38,8 +39,8 @@ the installer, verifies it against the signed update information and restarts
 after installation. Update portable copies manually.
 
 **Linux.** Verify the download with `sha256sum -c`. Install the DEB with
-`sudo apt install ./poormans-text_0.41.32-1_amd64.deb`, or install the Arch
-package with `sudo pacman -U ./poormans-text-0.41.32-1-x86_64.pkg.tar.zst`.
+`sudo apt install ./poormans-text_0.41.33-1_amd64.deb`, or install the Arch
+package with `sudo pacman -U ./poormans-text-0.41.33-1-x86_64.pkg.tar.zst`.
 From a portable archive, run `usr/bin/poormans-text-app` for GTK or
 `usr/bin/poormans-text` for the CLI. [Linux dependencies and installation](docs/LINUX-BUILD.md)
 
@@ -172,7 +173,7 @@ swift test
 
 [macOS build and test guide](docs/BUILD-AND-TEST.md) · [Linux build and packaging](docs/LINUX-BUILD.md) · [Windows build and tests](docs/WINDOWS-BUILD.md) · [Architecture](docs/ARCHITECTURE.md)
 
-Source version **0.41.32**. [Release notes](docs/releases/0.41.32.md) · [Changelog](CHANGELOG.md)
+Source version **0.41.33**. [Release notes](docs/releases/0.41.33.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

@@ -30,9 +30,11 @@ jobs:
   appcast:
     # Beide Runner stellen die für das Paket benötigte Swift-Toolchain bereit.
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    # Ein Prerelease darf nie in den Produktions-Feed: Sparkle bietet den
-    # veröffentlichten Appcast allen normalen Installationen an.
-    if: github.event_name != 'release' || github.event.release.prerelease == false
+    # Nur stabile Releases mit macOS-Paket gehören in den Produktions-Feed.
+    # Tags mit linux-v werden ausschließlich für Linux-Pakete veröffentlicht.
+    if: >-
+      github.event_name != 'release' ||
+      (github.event.release.prerelease == false && ! startsWith(github.event.release.tag_name, 'linux-v'))
     timeout-minutes: 30
     environment:
       name: github-pages

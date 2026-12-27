@@ -35,10 +35,9 @@ Maßgeblich für ein bestimmtes Paket sind dessen Bestandteile und Lizenztexte.
 
 - Im Paket liegen Hinweise zur Swift-Laufzeit und zu ausgewählten Bibliotheken
   unter `usr/lib/poormans-text/licenses/`. Swift Markdown und swift-cmark werden
-  auch unter Linux verwendet. Der Paketbau übernimmt ihre gemeinsamen
-  [Lizenztexte](App/Markdown-LICENSES.txt) als `Markdown-LICENSES.txt`
-  in denselben Ordner. Im veröffentlichten Linux-ZIP von 0.41.32 fehlt
-  diese Datei noch.
+  auch unter Linux verwendet. Seit Linux 0.41.33 enthalten alle vier
+  Paketformate ihre gemeinsamen [Lizenztexte](App/Markdown-LICENSES.txt)
+  als `Markdown-LICENSES.txt` in demselben Ordner.
 - Pakete mit GTK-Oberfläche enthalten die Hinweise zu Rust-Abhängigkeiten und
   Schriften unter `usr/lib/poormans-text/ui/THIRD-PARTY-NOTICES.txt`.
 - Werkzeuge wie Pandoc und bubblewrap kommen vom Zielsystem.

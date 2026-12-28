@@ -8,9 +8,7 @@ namespace PoorMansText;
 
 public sealed partial class MainWindow
 {
-    // Bei gleicher nomineller Größe ist Segoe UI in den kompakten
-    // Zeilen etwa fünf Prozent schmaler als die Referenzschrift.
-    private const double CompactFontSize = 13.6;
+    private const double CompactFontSize = 13;
 
     internal static TextBlock Text(string text, string? color = null, double size = 13, FontWeight? weight = null)
     {

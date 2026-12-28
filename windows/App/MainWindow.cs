@@ -18,6 +18,7 @@ namespace PoorMansText;
 public sealed partial class MainWindow : Window
 {
     internal CliBridge Cli { get; } = new();
+    internal bool HasWorkingCli => version.Length != 0;
     private readonly Preferences preferences = Preferences.Load();
     private ConversionPreferences Options => preferences.Conversion;
     private readonly DockPanel root = new();
@@ -61,7 +62,7 @@ public sealed partial class MainWindow : Window
         Height = 452;
         MinWidth = 560;
         MinHeight = 430;
-        FontFamily = new FontFamily("Segoe UI");
+        FontFamily = Typography.Interface;
         FontSize = 13;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;

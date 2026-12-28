@@ -23,6 +23,13 @@ if (args is ["--interrupt", var directory])
     Environment.Exit(0); // beendet ohne Dispose der beiden Handles
 }
 
+if (args is ["--interrupt-before-receipt", var earlyDirectory])
+{
+    using var download = new UpdateDownload(earlyDirectory);
+    using var output = download.CreateFile(() => Environment.Exit(0));
+    throw new Exception("Der Prozess wurde vor der Quittung nicht beendet.");
+}
+
 using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 string pinned = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
 byte[] fixture = "Setup-Test"u8.ToArray();
@@ -54,6 +61,12 @@ if (OperatingSystem.IsWindows())
         File.WriteAllText(foreign, "foreign");
         using var active = new UpdateDownload(folder.FullName);
         using (var stream = active.CreateFile()) stream.Write("active"u8);
+        using var earlyChild = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false, ArgumentList = { "--interrupt-before-receipt", folder.FullName }
+        })!;
+        Require(earlyChild.WaitForExit(15000) && earlyChild.ExitCode == 0);
+        Require(folder.GetFiles("*.exe").Length == 2 && folder.GetFiles("*.pending").Length == 2);
         using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
         {
             UseShellExecute = false, ArgumentList = { "--interrupt", folder.FullName }

@@ -174,7 +174,7 @@ internal sealed class PreviewWindow : IDisposable
         raw = new TextBox
         {
             IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
-            FontFamily = new FontFamily("Cascadia Mono, Consolas"), Background = PreviewAppearance.Page,
+            FontFamily = Typography.Code, Background = PreviewAppearance.Page,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(12), BorderThickness = new Thickness(0), Visibility = Visibility.Collapsed,
             IsInactiveSelectionHighlightEnabled = true,

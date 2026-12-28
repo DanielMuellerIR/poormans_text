@@ -27,6 +27,26 @@ internal sealed record ConversionPreferences
     internal bool HasSameProfileOptions(ConversionPreferences other) =>
         Arguments(profileOperation: true).SequenceEqual(other.Arguments(profileOperation: true));
 
+    internal ConversionPreferences Merge(ConversionPreferences previous, ConversionPreferences current) =>
+        this with
+        {
+            Destination = Destination != previous.Destination ? Destination : current.Destination,
+            Spreadsheet = Spreadsheet != previous.Spreadsheet ? Spreadsheet : current.Spreadsheet,
+            DocxChanges = DocxChanges != previous.DocxChanges ? DocxChanges : current.DocxChanges,
+            ImageOcr = ImageOcr != previous.ImageOcr ? ImageOcr : current.ImageOcr,
+            PdfOcr = PdfOcr != previous.PdfOcr ? PdfOcr : current.PdfOcr,
+            OcrMethod = OcrMethod != previous.OcrMethod ? OcrMethod : current.OcrMethod,
+            OcrLanguages = OcrLanguages != previous.OcrLanguages ? OcrLanguages : current.OcrLanguages,
+            PdfLayout = PdfLayout != previous.PdfLayout ? PdfLayout : current.PdfLayout,
+            RemoveHeaders = RemoveHeaders != previous.RemoveHeaders ? RemoveHeaders : current.RemoveHeaders,
+            Dehyphenate = Dehyphenate != previous.Dehyphenate ? Dehyphenate : current.Dehyphenate,
+            IncludeNotes = IncludeNotes != previous.IncludeNotes ? IncludeNotes : current.IncludeNotes,
+            SourceMap = SourceMap != previous.SourceMap ? SourceMap : current.SourceMap,
+            Report = Report != previous.Report ? Report : current.Report,
+            Frontmatter = Frontmatter != previous.Frontmatter ? Frontmatter : current.Frontmatter,
+            Textbundle = Textbundle != previous.Textbundle ? Textbundle : current.Textbundle,
+        };
+
     internal ConversionPreferences AcceptSavedProfile(JsonElement options)
     {
         var stored = this with { };
@@ -125,8 +145,7 @@ internal sealed record Preferences
 
     public string Language { get; set; } = "system";
     public string Appearance { get; set; } = "system";
-    private bool savedAutomatic = true;
-    private DateTimeOffset savedCheck;
+    private Preferences? saved;
     public bool AutomaticUpdates { get; set; } = true;
     public DateTimeOffset LastUpdateCheckUtc { get; set; }
     public bool OptionsExpanded { get; set; }
@@ -150,15 +169,14 @@ internal sealed record Preferences
         if (!File.Exists(FileName) || new FileInfo(FileName).Length > 64 * 1024) return new();
         using var stream = File.Open(FileName, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         var settings = JsonSerializer.Deserialize<Preferences>(stream) ?? new();
-        settings.RememberUpdates();
+        settings.RememberSettings();
         return settings;
     }
 
-    private void RememberUpdates()
-    {
-        savedAutomatic = AutomaticUpdates;
-        savedCheck = LastUpdateCheckUtc;
-    }
+    private void RememberSettings() => saved = this with { saved = null, Conversion = Conversion with { } };
+
+    private (string? Name, string? Revision, string? Destination) Profile =>
+        (ProfileName, ProfileRevision, PreviousDestination);
 
     private static FileStream LockSettings()
     {
@@ -174,23 +192,65 @@ internal sealed record Preferences
     internal void Save()
     {
         using var guard = LockSettings();
-        // Änderungen anderer Instanzen bleiben erhalten, auch wenn dieses
-        // Fenster erst später geschlossen wird oder nur die Prüfung startet.
-        Preferences current;
-        try { current = ReadSettings(); }
-        catch (JsonException) { current = new(); }
-        var snapshot = this with
+        var current = ReadForWrite();
+        var previous = saved ?? new Preferences();
+        var profile = Profile != previous.Profile ? Profile : current.Profile;
+        // Ein Profilwechsel speichert die zugehörigen Optionen und den
+        // Zielordner zusammen. Einzeländerungen am selben Profil sind unabhängig.
+        var conversion = Profile != previous.Profile ? Conversion
+            : current.Profile != previous.Profile ? current.Conversion
+            : Conversion.Merge(previous.Conversion, current.Conversion);
+        int jobs = Conversion.Jobs != previous.Conversion.Jobs ? Conversion.Jobs : current.Conversion.Jobs;
+        WriteSettings(current with
         {
-            AutomaticUpdates = AutomaticUpdates == savedAutomatic ? current.AutomaticUpdates : AutomaticUpdates,
-            LastUpdateCheckUtc = LastUpdateCheckUtc == savedCheck ? current.LastUpdateCheckUtc : LastUpdateCheckUtc,
+            AutomaticUpdates = AutomaticUpdates != previous.AutomaticUpdates ? AutomaticUpdates : current.AutomaticUpdates,
+            LastUpdateCheckUtc = LastUpdateCheckUtc != previous.LastUpdateCheckUtc ? LastUpdateCheckUtc : current.LastUpdateCheckUtc,
+            Language = Language != previous.Language ? Language : current.Language,
+            Appearance = Appearance != previous.Appearance ? Appearance : current.Appearance,
+            OptionsExpanded = OptionsExpanded != previous.OptionsExpanded ? OptionsExpanded : current.OptionsExpanded,
+            ProfileName = profile.Name,
+            ProfileRevision = profile.Revision,
+            PreviousDestination = profile.Destination,
+            Conversion = conversion with { Jobs = jobs },
+        });
+        RememberSettings();
+    }
+
+    internal bool ReserveUpdateCheck(bool automatic, DateTimeOffset now)
+    {
+        using var guard = LockSettings();
+        var current = ReadForWrite();
+        bool due = !automatic || current.AutomaticUpdates &&
+            (current.LastUpdateCheckUtc > now || now - current.LastUpdateCheckUtc >= TimeSpan.FromDays(1));
+        if (due)
+        {
+            current.LastUpdateCheckUtc = now;
+            WriteSettings(current);
+        }
+        AutomaticUpdates = current.AutomaticUpdates;
+        LastUpdateCheckUtc = current.LastUpdateCheckUtc;
+        saved = (saved ?? new Preferences()) with
+        {
+            AutomaticUpdates = current.AutomaticUpdates,
+            LastUpdateCheckUtc = current.LastUpdateCheckUtc,
         };
+        return due;
+    }
+
+    private static Preferences ReadForWrite()
+    {
+        try { return ReadSettings(); }
+        catch (JsonException) { return new(); }
+    }
+
+    private static void WriteSettings(Preferences snapshot)
+    {
         var temporary = Path.Combine(SettingsDirectory, $"settings-{Guid.NewGuid():N}.tmp");
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 JsonSerializer.Serialize(stream, snapshot);
             File.Move(temporary, FileName, overwrite: true);
-            RememberUpdates();
         }
         finally
         {

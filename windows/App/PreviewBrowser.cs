@@ -12,7 +12,18 @@ internal sealed class PreviewBrowser(CliBridge cli, CancellationToken lifetime) 
 {
     private const int MaximumCachedImageBytes = 64 * 1024 * 1024;
     private const string DocumentPolicy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; "
-        + "img-src https://pmt.invalid; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        + "img-src https://pmt.invalid; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    private const string FontStylesheet = """
+        @font-face { font-family: Geist; src: url(Geist-Regular.otf) format("opentype"); }
+        @font-face { font-family: Geist; src: url(Geist-SemiBold.otf) format("opentype"); font-weight: 600 900; }
+        @font-face { font-family: "Geist Mono"; src: url(GeistMono-Regular.otf) format("opentype"); }
+        @font-face { font-family: "Geist Mono"; src: url(GeistMono-SemiBold.otf) format("opentype"); font-weight: 600 900; }
+        body { font-family: Geist, system-ui, sans-serif; }
+        pre, code { font-family: "Geist Mono", ui-monospace, monospace; }
+        """;
+    private static readonly string[] FontFiles =
+        ["Geist-Regular.otf", "Geist-SemiBold.otf", "GeistMono-Regular.otf", "GeistMono-SemiBold.otf"];
+
     private readonly string documentUrl = $"https://pmt.invalid/{Guid.NewGuid():N}/document";
     private readonly SemaphoreSlim imageSlots = new(2);
     private readonly Dictionary<string, Task<PreviewRaster?>> images = new(StringComparer.Ordinal);
@@ -82,6 +93,17 @@ internal sealed class PreviewBrowser(CliBridge cli, CancellationToken lifetime) 
         // Renderer erzeugte Stylesheet ergänzen, Dokumentinhalt nie ändern.
         var markup = data.Html;
         int styleEnd = markup.IndexOf("</style></head>", StringComparison.Ordinal);
+        if (styleEnd >= 0)
+        {
+            markup = markup.Insert(styleEnd, FontStylesheet);
+            // Metadaten und HTTP-Header gelten gleichzeitig. Nur die bekannte
+            // Schriftregel des Renderers für die lokalen WebView2-Antworten öffnen.
+            const string rendererPolicy = "font-src 'none'; connect-src 'none';";
+            const string localFonts = "font-src 'self'; connect-src 'none';";
+            int fontPolicy = markup.IndexOf(rendererPolicy, StringComparison.Ordinal);
+            if (fontPolicy >= 0 && fontPolicy < styleEnd)
+                markup = markup.Remove(fontPolicy, rendererPolicy.Length).Insert(fontPolicy, localFonts);
+        }
         if (styleEnd >= 0 && !SystemParameters.HighContrast)
         {
             var palette = Appearance.IsDark
@@ -90,6 +112,8 @@ internal sealed class PreviewBrowser(CliBridge cli, CancellationToken lifetime) 
             markup = markup.Insert(styleEnd, palette);
         }
         var html = Encoding.UTF8.GetBytes(markup);
+        var fonts = FontFiles.ToDictionary(
+            file => new Uri(new Uri(documentUrl), file).AbsoluteUri, StringComparer.Ordinal);
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
             CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += async (_, args) =>
@@ -102,6 +126,18 @@ internal sealed class PreviewBrowser(CliBridge cli, CancellationToken lifetime) 
                     200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
                     + $"Content-Security-Policy: {DocumentPolicy}\r\nX-Content-Type-Options: nosniff");
                 return;
+            }
+
+            if (args.Request.Method == "GET" && args.ResourceContext == CoreWebView2WebResourceContext.Font
+                && fonts.TryGetValue(url, out string? font))
+            {
+                var resource = Application.GetResourceStream(new Uri(Typography.ResourceRoot, "Fonts/" + font));
+                if (resource != null)
+                {
+                    args.Response = environment.CreateWebResourceResponse(resource.Stream,
+                        200, "OK", "Content-Type: font/otf\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                    return;
+                }
             }
 
             // Jede Anfrage erhält eine lokale Antwort, bevor ein Bild geladen werden kann.

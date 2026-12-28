@@ -7,9 +7,46 @@ enum WindowsMediaBackend {
     static let maximumRasterBytes = 64 * 1024 * 1024
     static let maximumJSONBytes = 16 * 1024 * 1024
 
-    static var toolsDirectory: URL {
+    private static var bundleDirectory: URL {
         let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        return executable.deletingLastPathComponent().appendingPathComponent("Media", isDirectory: true)
+        return executable.deletingLastPathComponent()
+    }
+
+    static var toolsDirectory: URL {
+        bundleDirectory.appendingPathComponent("Media", isDirectory: true)
+    }
+
+    private static let mediaExecutableName = "pmt-media.exe"
+
+    static func mediaExecutable(fileManager: FileManager = .default) -> URL {
+        let shared = bundleDirectory.appendingPathComponent(mediaExecutableName)
+        if fileManager.fileExists(atPath: shared.path) {
+            return shared
+        }
+        // Entwicklungsbuilds und ältere Pakete führen die .NET-Laufzeit in Media.
+        return toolsDirectory.appendingPathComponent(mediaExecutableName)
+    }
+
+    private static func sharedRuntimeFiles() throws -> [String] {
+        let inventory = bundleDirectory.appendingPathComponent("pmt-media.runtime-files.json")
+        let data = try VerifiedFileStaging.contents(
+            of: inventory, maximumBytes: 512 * 1024,
+            describedAs: "the local media runtime inventory", followSourceSymlink: false)
+        guard let paths = try? JSONDecoder().decode([String].self, from: data),
+            paths.count <= 4_096, paths.contains(mediaExecutableName), paths.contains("Media/pdfium.dll"),
+            paths.allSatisfy({ path in
+                path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { name in
+                    !name.isEmpty && name.last != "."
+                        && name.utf8.allSatisfy {
+                            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                                || [45, 46, 95].contains($0)
+                        }
+                }
+            })
+        else { throw protocolFailure }
+        let names = Set(paths.map(FileSystemPath.key))
+        guard names.count == paths.count else { throw protocolFailure }
+        return paths
     }
 
     struct InvalidMedia: LocalizedError {
@@ -175,23 +212,27 @@ enum WindowsMediaBackend {
         _ name: String, arguments: [String], in directory: URL, inputs: [URL] = [],
         maximumCapturedBytes: Int = 16 * 1024 * 1024, timeout defaultTimeout: TimeInterval = 30
     ) throws -> ProcessResult {
-        let executable = toolsDirectory.appendingPathComponent(name)
+        let executable =
+            name == mediaExecutableName ? mediaExecutable() : toolsDirectory.appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: try nativePath(executable)) else {
             throw PlatformBackendUnavailable("Windows media helper \(name)")
         }
-        return try ProcessRunner.run(
+        let shared = name == mediaExecutableName && executable.deletingLastPathComponent() == bundleDirectory
+        let runtime = shared ? bundleDirectory : toolsDirectory
+        return try WindowsProcessRunner.run(
             executable: executable, arguments: arguments, currentDirectory: directory,
             captureStandardOutput: true,
             timeout: min(defaultTimeout, ConversionExecution.current?.processTimeout ?? defaultTimeout),
-            maximumCapturedBytes: maximumCapturedBytes,
-            readOnlyPaths: [toolsDirectory] + inputs, writeScope: directory)
+            cancellation: nil, terminationGrace: 0.25, maximumCapturedBytes: maximumCapturedBytes,
+            readOnlyPaths: [runtime] + inputs, writeScope: directory,
+            toolRuntimeFiles: shared ? (runtime, try sharedRuntimeFiles()) : nil)
     }
 
     static func request<T: Decodable>(
         _ arguments: [String], in directory: URL, inputs: [URL] = []
     ) throws -> T {
         let result = try run(
-            "pmt-media.exe", arguments: arguments, in: directory, inputs: inputs, timeout: 120)
+            mediaExecutableName, arguments: arguments, in: directory, inputs: inputs, timeout: 120)
         let detail = result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
         switch result.status {
         case 0:

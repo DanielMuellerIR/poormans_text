@@ -35,10 +35,19 @@ Maßgeblich für ein bestimmtes Paket sind dessen Bestandteile und Lizenztexte.
 
 - Im Paket liegen Hinweise zur Swift-Laufzeit und zu ausgewählten Bibliotheken
   unter `usr/lib/poormans-text/licenses/`. Swift Markdown und swift-cmark werden
-  auch unter Linux verwendet. Seit Linux 0.41.33 enthalten alle vier
-  Paketformate ihre gemeinsamen [Lizenztexte](App/Markdown-LICENSES.txt)
-  als `Markdown-LICENSES.txt` in demselben Ordner.
+  auch unter Linux verwendet. Der Paketbau übernimmt ihre gemeinsamen
+  [Lizenztexte](App/Markdown-LICENSES.txt) als `Markdown-LICENSES.txt`
+  in denselben Ordner. Im veröffentlichten Linux-ZIP von 0.41.32 fehlt
+  diese Datei noch.
 - Pakete mit GTK-Oberfläche enthalten die Hinweise zu Rust-Abhängigkeiten und
   Schriften unter `usr/lib/poormans-text/ui/THIRD-PARTY-NOTICES.txt`.
 - Werkzeuge wie Pandoc und bubblewrap kommen vom Zielsystem.
   Die [Linux-Anleitung](docs/LINUX-BUILD.md) beschreibt die Voraussetzungen.
+
+## Schriften im Quellstand nach 0.41.32
+
+Die Windows- und Linux-Oberflächen enthalten Geist und Geist Mono 1.10.0.
+© 2026 The Geist Project Authors. Die [SIL Open Font License 1.1](linux/app/fonts/OFL.txt)
+und die [Herkunft der Schriftdateien](linux/app/fonts/SOURCE.json) liegen im
+Quellcode. In Windows-Paketen steht die Lizenz unter `Licenses/Geist-OFL.txt`,
+in Linux-GTK-Paketen in den oben genannten Hinweisen.

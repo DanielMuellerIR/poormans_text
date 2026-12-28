@@ -49,6 +49,30 @@ final class WindowsProcessRunnerTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: declaredInput, encoding: .utf8), "freigegebener Inhalt")
     }
 
+    func testSharedRuntimeCopiesOnlyDeclaredFiles() throws {
+        // Ein portables Programm kann seinen Arbeitsordner im Paketbaum haben.
+        let runtime = workspace!
+        let native = runtime.appendingPathComponent("Media", isDirectory: true)
+        try FileManager.default.createDirectory(at: native, withIntermediateDirectories: true)
+        let tool = runtime.appendingPathComponent(fixture.lastPathComponent)
+        let declaredInput = native.appendingPathComponent("include.txt")
+        let privateFile = native.appendingPathComponent("omit.txt")
+        let output = runDirectory.appendingPathComponent("result.txt")
+        try FileManager.default.copyItem(at: fixture, to: tool)
+        try Data("freigegeben".utf8).write(to: declaredInput)
+        try Data("privat".utf8).write(to: privateFile)
+
+        let files = [tool.lastPathComponent, "Media/include.txt"]
+        let result = try WindowsProcessRunner.run(
+            executable: tool, arguments: ["files", output.path, privateFile.path, declaredInput.path],
+            currentDirectory: runDirectory, captureStandardOutput: true, timeout: 15,
+            cancellation: nil, terminationGrace: 0.25, maximumCapturedBytes: 1024,
+            readOnlyPaths: [runtime], writeScope: runDirectory, toolRuntimeFiles: (runtime, files))
+        XCTAssertEqual(result.status, 0, result.standardError)
+        XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), "isolated output")
+        XCTAssertEqual(try String(contentsOf: privateFile, encoding: .utf8), "privat")
+    }
+
     func testCaptureLimitTimeoutAndPreCancelledRequest() throws {
         XCTAssertThrowsError(try ProcessRunner.run(
             executable: fixture, arguments: ["overflow"], currentDirectory: runDirectory,

@@ -165,6 +165,7 @@ try:
             schema_command = ['glib-compile-schemas', '--strict', f'--targetdir={schema_output}',
                               str(source / 'linux/app/schemas')]
         subprocess.run(schema_command, check=True)
+        geist_license = (source / 'linux/app/fonts/OFL.txt').read_bytes()
         schema_data = (schema_output / 'gschemas.compiled').read_bytes()
         if not 8 <= len(schema_data) <= 1_048_576:
             raise SystemExit('The bundled GTK preferences schema exceeds its build limits.')
@@ -192,7 +193,10 @@ try:
 runtime=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit
 LD_LIBRARY_PATH="$runtime/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$runtime/bin/poormans-text" "$@"
 ''')
-            (stage / 'THIRD-PARTY-NOTICES.txt').write_bytes(rust_notices(Path('/proc/self/fd') / str(cargo_fd)) + toolchain_notices(image))
+            (stage / 'THIRD-PARTY-NOTICES.txt').write_bytes(
+                rust_notices(Path('/proc/self/fd') / str(cargo_fd)) + toolchain_notices(image)
+                + b'\n\n===== Geist / Geist Mono 1.10.0 =====\n\n' + geist_license
+            )
             (stage / 'schemas').mkdir(mode=0o755)
             (stage / 'schemas/gschemas.compiled').write_bytes(schema_data)
             (stage / 'schemas/gschemas.compiled').chmod(0o644)

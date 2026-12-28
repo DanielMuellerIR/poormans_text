@@ -199,7 +199,7 @@ internal sealed partial class PreviewComparison : IDisposable
         resultColumn.Children.Add(resultView);
 
         number = Status();
-        number.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+        number.FontFamily = Typography.Code;
         previous = PreviewAppearance.IconButton("\uE76B", rasterKind == "page" ? t("Previous page", "Vorherige Seite")
             : t("Previous frame", "Vorheriger Bildframe"), () => _ = StepAsync(-1), "previousSourceRaster");
         next = PreviewAppearance.IconButton("\uE76C", rasterKind == "page" ? t("Next page", "Nächste Seite")

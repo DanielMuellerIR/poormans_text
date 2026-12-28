@@ -635,7 +635,7 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         var json = new TextBox
         {
             Text = JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }),
-            IsReadOnly = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Consolas"),
+            IsReadOnly = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Typography.Code,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Margin = new Thickness(0, 0, 0, 10),
         };

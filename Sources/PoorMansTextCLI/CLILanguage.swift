@@ -126,8 +126,8 @@ let germanDisplay =
         $0 == "system" ? germanCLI : $0 == "de"
     } ?? false
 
-func diagnosticText(_ message: String) -> String {
-    guard germanCLI else { return message }
+func diagnosticText(_ message: String, german: Bool = germanCLI) -> String {
+    guard german else { return message }
     let translations = [
         ("Unknown option: ", "Unbekannte Option: "),
         ("Missing value for ", "Fehlender Wert für "),
@@ -168,6 +168,6 @@ func diagnosticText(_ error: Error, german: Bool) -> String {
         return "Das Konvertierungswerkzeug hat sein Zeitlimit überschritten."
     case ConversionError.pandocNotFound:
         return "Pandoc wurde nicht gefunden. Installiere Pandoc oder gib --pandoc PFAD an."
-    default: return diagnosticText(error.localizedDescription)
+    default: return diagnosticText(error.localizedDescription, german: german)
     }
 }

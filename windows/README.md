@@ -70,4 +70,6 @@ Prüfsummen. Eine Prüfsumme allein bestätigt keinen Herausgeber.
 Die Programmdateien enthalten die passenden Swift- und .NET-Laufzeiten. Der
 separate Pandoc-Prozess wird auch im ARM64-Paket als x64-Programm ausgeführt.
 Die Lizenztexte stehen in `LICENSE`, `Licenses`, `Media\Licenses` und
-`Pandoc`. Die Konvertierung lädt keine Komponenten nach.
+`Pandoc`. Die eingebetteten Schriftfamilien Geist und Geist Mono 1.10.0
+von Vercel stehen unter der SIL Open Font License 1.1
+(`Licenses\Geist-OFL.txt`). Die Konvertierung lädt keine Komponenten nach.

@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.41.34 — Release candidate
+
+- Publish the bundled font license with Linux GTK builds.
+- Recognize large scanned PDF regions with rounded clipping paths on Windows.
+- Preserve replaced executables during Windows uninstall and remove the remaining installed files.
+- Keep independent Windows settings changes across instances, reserve automatic update checks once per day and recover downloads interrupted before their receipt was saved.
+- Respect the conversion timeout during the Windows LibreOffice probe and allow the Windows media helper to use inventory-based runtime copies from a portable installation.
+- Localize JSON parser diagnostics according to the requested display language.
+
 ## 0.41.33 — 2026-12-28 (Linux)
 
 - Include the Swift Markdown and swift-cmark license texts in the Debian, Arch,

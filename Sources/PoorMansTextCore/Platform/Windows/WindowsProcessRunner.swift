@@ -48,7 +48,8 @@ enum WindowsProcessRunner {
         cancellation: ConversionCancellationToken?, terminationGrace: TimeInterval,
         maximumCapturedBytes: Int, readOnlyPaths: [URL], writeScope: URL?,
         installedRuntime: URL? = nil,
-        discardedOutputDirectories: [String] = []
+        discardedOutputDirectories: [String] = [],
+        toolRuntimeFiles: (root: URL, files: [String])? = nil
     ) throws -> ProcessResult {
         let token =
             cancellation.map { ConversionCancellationToken(parent: $0) }
@@ -81,12 +82,23 @@ enum WindowsProcessRunner {
         else {
             throw failure("the process working directory must belong to its local writable scope")
         }
-        let protectedPaths = try readOnlyPaths.compactMap { input -> String? in
+        // Für inventarisierte Pakete zählen ausschließlich Laufzeitdateien.
+        // Ein portables Programm darf sein TEMP unter dem Paketordner haben.
+        let protectedPaths = try readOnlyPaths.flatMap { input -> [String] in
+            if let inventory = toolRuntimeFiles, FileSystemPath.equal(inventory.root, input) {
+                for name in inventory.files {
+                    let path = append(nativePath(name), to: nativePath(input))
+                    guard relativePath(path, below: nativePath(scope)) == nil,
+                        relativePath(nativePath(scope), below: path) == nil
+                    else { throw failure("the writable scope overlaps an inventoried runtime file") }
+                }
+                return []
+            }
             let path = nativePath(input)
             guard relativePath(nativePath(currentDirectory), below: path) == nil else {
                 throw failure("the working directory overlaps a read-only process input")
             }
-            return relativePath(path, below: nativePath(scope))
+            return relativePath(path, below: nativePath(scope)).map { [$0] } ?? []
         }
         let manager = FileManager.default
         let identifier = "PoorMansText-" + UUID().uuidString
@@ -162,13 +174,20 @@ enum WindowsProcessRunner {
             let destination = parent.appendingPathComponent(input.lastPathComponent, isDirectory: kind == 2)
             if kind == 2 {
                 try manager.createDirectory(at: destination, withIntermediateDirectories: false)
-                let entries = try tree(
-                    at: input, remainingBytes: &remainingToolBytes,
-                    remainingEntries: &remainingEntries, deadline: deadline)
                 let containsTool = relativePath(nativePath(executable), below: nativePath(input)) != nil
-                try copy(
-                    entries, from: input, to: destination, deadline: deadline,
-                    images: containsTool ? images : nil)
+                if let inventory = toolRuntimeFiles, FileSystemPath.equal(inventory.root, input) {
+                    try copyInventory(
+                        inventory.files, from: input, to: destination, remainingBytes: &remainingToolBytes,
+                        remainingEntries: &remainingEntries, deadline: deadline,
+                        images: containsTool ? images : nil)
+                } else {
+                    let entries = try tree(
+                        at: input, remainingBytes: &remainingToolBytes,
+                        remainingEntries: &remainingEntries, deadline: deadline)
+                    try copy(
+                        entries, from: input, to: destination, deadline: deadline,
+                        images: containsTool ? images : nil)
+                }
             } else {
                 remainingToolBytes -= try copyFile(
                     from: input, to: destination, maximumBytes: remainingToolBytes, check: deadline.check)
@@ -306,9 +325,7 @@ enum WindowsProcessRunner {
         let parts = nativePath(path).split(separator: "\\", omittingEmptySubsequences: false)
         let roots = base.split(separator: "\\", omittingEmptySubsequences: false)
         guard parts.count >= roots.count,
-            zip(parts, roots).allSatisfy({
-                String($0).caseInsensitiveCompare(String($1)) == .orderedSame
-            })
+            zip(parts, roots).allSatisfy({ FileSystemPath.equal(String($0), String($1)) })
         else { return nil }
         return parts.dropFirst(roots.count).joined(separator: "\\")
     }
@@ -368,11 +385,11 @@ enum WindowsProcessRunner {
                     throw failure("the process directory has too many entries")
                 }
                 remainingEntries -= 1
+                let relative = components + [item.name]
+                let joined = relative.joined(separator: "\\")
                 guard !item.isReparsePoint else {
                     throw failure("the process directory contains an unsafe path")
                 }
-                let relative = components + [item.name]
-                let joined = relative.joined(separator: "\\")
                 if excluding.contains(where: { FileSystemPath.equal(joined, $0) }) { continue }
                 if item.isDirectory {
                     entries.append(Entry(components: relative, fileSize: nil))
@@ -392,6 +409,55 @@ enum WindowsProcessRunner {
         }
         try visit(WindowsFileSystem.Directory.open(at: root), components: [])
         return entries
+    }
+
+    private static func copyInventory(
+        _ paths: [String], from source: URL, to destination: URL, remainingBytes: inout Int,
+        remainingEntries: inout Int, deadline: Deadline, images: Images?
+    ) throws {
+        let root = try WindowsFileSystem.Directory.open(at: source)
+        var directories: [String: (WindowsFileSystem.Directory, URL)] = [:]
+        func reserveEntry() throws {
+            guard remainingEntries > 0 else { throw failure("the process directory has too many entries") }
+            remainingEntries -= 1
+        }
+        for path in paths {
+            try deadline.check()
+            let components = path.utf8.split(separator: 47, omittingEmptySubsequences: false)
+                .map { String(decoding: $0, as: UTF8.self) }
+            guard let name = components.last, !name.isEmpty, components.count <= 64 else {
+                throw failure("the local runtime inventory has an invalid path")
+            }
+            var directory = root
+            var target = destination
+            var sourceURL = source
+            var directoryKey = ""
+            for component in components.dropLast() {
+                directoryKey += "/" + FileSystemPath.key(component)
+                sourceURL.appendPathComponent(component, isDirectory: true)
+                if let cached = directories[directoryKey] {
+                    (directory, target) = cached
+                } else {
+                    try deadline.check()
+                    try reserveEntry()
+                    directory = try directory.openDirectory(named: component)
+                    target.appendPathComponent(component, isDirectory: true)
+                    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+                    directories[directoryKey] = (directory, target)
+                }
+            }
+            try reserveEntry()
+            sourceURL.appendPathComponent(name, isDirectory: false)
+            let written = try VerifiedFile.openMember(
+                named: name, in: directory.handle.raw, sourceURL: sourceURL,
+                failure: { _ in failure("the local runtime inventory is incomplete or unsafe") }
+            ) { file in
+                try copyFile(
+                    file, to: target.appendingPathComponent(name), maximumBytes: remainingBytes,
+                    check: deadline.check, images: images)
+            }
+            remainingBytes -= written
+        }
     }
 
     private static func item(_ entry: Entry, in root: URL) -> URL {
@@ -444,23 +510,29 @@ enum WindowsProcessRunner {
                 failure("a regular process file could not be staged")
             }
         ) { file in
-            let size = try fileSize(file.info, within: maximumBytes)
-            if let images, ["exe", "dll"].contains(source.pathExtension.lowercased()) {
-                guard size > 0 else { throw failure("invalid tool image size") }
-                if let candidates = images.entries[Int64(size)],
-                    try images.folder.claimImage(
-                        matching: file.handle, candidates: candidates, to: target, check: check)
-                {
-                    try check()
-                    return size
-                }
-            }
-            // Nur den Inhalt übernehmen, ohne ACLs, Attribute oder alternative Datenströme.
-            let written = try VerifiedFileStaging.stage(
-                from: file, to: target, maximumBytes: size, describedAs: "the process file", check: check)
-            guard written == size else { throw failure("the staged process file changed") }
-            return written
+            try copyFile(file, to: target, maximumBytes: maximumBytes, check: check, images: images)
         }
+    }
+
+    private static func copyFile(
+        _ file: VerifiedFile, to target: URL, maximumBytes: Int, check: () throws -> Void, images: Images?
+    ) throws -> Int {
+        let size = try fileSize(file.info, within: maximumBytes)
+        if let images, ["exe", "dll"].contains(file.sourceURL.pathExtension.lowercased()) {
+            guard size > 0 else { throw failure("invalid tool image size") }
+            if let candidates = images.entries[Int64(size)],
+                try images.folder.claimImage(
+                    matching: file.handle, candidates: candidates, to: target, check: check)
+            {
+                try check()
+                return size
+            }
+        }
+        // Nur den Inhalt übernehmen, ohne ACLs, Attribute oder alternative Datenströme.
+        let written = try VerifiedFileStaging.stage(
+            from: file, to: target, maximumBytes: size, describedAs: "the process file", check: check)
+        guard written == size else { throw failure("the staged process file changed") }
+        return written
     }
 
     private static func sameContent(_ first: URL, _ second: URL, deadline: Deadline) throws -> Bool {

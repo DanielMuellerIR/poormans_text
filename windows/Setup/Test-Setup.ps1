@@ -34,17 +34,25 @@ function Assert-True([bool]$Condition, [string]$Message) {
 }
 
 function Invoke-Setup([string]$Executable, [string[]]$Arguments, [int]$ExpectedExit = 0) {
-    $out = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N') + '.log')
+    $start = [Diagnostics.ProcessStartInfo]::new($Executable, ($Arguments -join ' '))
+    $start.UseShellExecute = $false
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
     try {
-        $p = Start-Process -FilePath $Executable -ArgumentList $Arguments -Wait -PassThru -RedirectStandardError $out
-        if ($p.ExitCode -ne $ExpectedExit) {
-            throw ('{0} {1} exited with {2}: {3}' -f $Executable, ($Arguments -join ' '), $p.ExitCode,
-                (Get-Content -LiteralPath $out -Raw -ErrorAction SilentlyContinue))
+        $diagnostics = $process.StandardError.ReadToEndAsync()
+        # Der Launcher startet die GUI. Nur auf den beauftragten Prozess
+        # warten, damit der Test die gestartete GUI danach selbst schließen kann.
+        if (!$process.WaitForExit(300000)) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw "$Executable did not exit within five minutes."
+        }
+        if ($process.ExitCode -ne $ExpectedExit) {
+            $detail = if ($diagnostics.Wait(1000)) { $diagnostics.Result } else { 'No complete diagnostic available.' }
+            throw ('{0} {1} exited with {2}: {3}' -f $Executable, ($Arguments -join ' '), $process.ExitCode, $detail)
         }
     }
-    finally {
-        if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out }
-    }
+    finally { $process.Dispose() }
 }
 
 function Assert-Text([string]$Path, [string]$Expected) {
@@ -315,7 +323,21 @@ try {
         if ([IO.File]::ReadAllText($probe) -ceq $csv) { [IO.File]::Delete($probe) }
     }
     Wait-TestImageRelease (Join-Path $newDirectory 'poormans-text.exe')
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $oldDirectory 'PoorMansText.exe'))) 'The unchanged old executable was left behind'
+    $previousGui = Join-Path $oldDirectory 'PoorMansText.exe'
+    Assert-True (Test-Path -LiteralPath $previousGui) 'Upgrade removed the old bundle before the new GUI was ready'
+    $activeGui = Join-Path $newDirectory 'PoorMansText.exe'
+    try {
+        Invoke-Setup $manager @('launch-gui')
+        Assert-True (-not (Test-Path -LiteralPath $previousGui)) 'A successful launch did not remove the unchanged old executable'
+    }
+    finally {
+        # Nur die in diesem Test installierte App schließen.
+        foreach ($app in (Get-Process PoorMansText -ErrorAction SilentlyContinue | Where-Object Path -EQ $activeGui)) {
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { $app.Kill(); $app.WaitForExit() }
+            $app.Dispose()
+        }
+        Wait-TestImageRelease $activeGui
+    }
     Assert-True ((Get-FileHash -LiteralPath $changed -Algorithm SHA256).Hash -eq $changedHash) 'Upgrade modified a changed executable'
     Assert-Text $protected $sentinel
     Assert-Text $outside $sentinel

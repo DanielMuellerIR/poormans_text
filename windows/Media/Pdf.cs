@@ -282,19 +282,33 @@ internal sealed unsafe partial class Pdf : IDisposable
                 {
                     for (int i = 0; i < count; i++)
                     {
-                        var segment = PdfNative.FPDFClipPath_GetPathSegment(clip, path, i);
-                        if (segment == IntPtr.Zero || PdfDrawing.FPDFPathSegment_GetPoint(segment, out float x, out float y) == 0)
-                            return false;
-                        var point = parent.Transform(new System.Windows.Point(x, y));
-                        if (!Usable(point.X) || !Usable(point.Y)) return false;
-                        int kind = PdfDrawing.FPDFPathSegment_GetType(segment);
+                        if (!ReadSegment(i, out var point, out int kind)) return false;
                         if (kind == 2) context.BeginFigure(point, true, true);
                         else if (kind == 0 && i > 0) context.LineTo(point, true, false);
-                        else return false; // Unklare Kurven sind kein Scan-Beleg.
+                        else if (kind == 1 && i > 0 && i + 2 < count &&
+                            ReadSegment(i + 1, out var control, out int second) && second == 1 &&
+                            ReadSegment(i + 2, out var end, out int third) && third == 1)
+                        {
+                            context.BezierTo(point, control, end, true, false);
+                            i += 2;
+                        }
+                        else return false;
                     }
                 }
                 visible = ClipGeometry.Combine(visible, shape, GeometryCombineMode.Intersect, null);
                 if (visible.IsEmpty()) return false;
+
+                bool ReadSegment(int index, out System.Windows.Point point, out int kind)
+                {
+                    point = default;
+                    kind = -1;
+                    var segment = PdfNative.FPDFClipPath_GetPathSegment(clip, path, index);
+                    if (segment == IntPtr.Zero || PdfDrawing.FPDFPathSegment_GetPoint(segment, out float x, out float y) == 0)
+                        return false;
+                    point = parent.Transform(new System.Windows.Point(x, y));
+                    kind = PdfDrawing.FPDFPathSegment_GetType(segment);
+                    return Usable(point.X) && Usable(point.Y);
+                }
             }
             if (type == imageObject)
             {

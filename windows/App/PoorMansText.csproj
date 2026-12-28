@@ -12,6 +12,9 @@
     <AssemblyName>PoorMansText</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="../../linux/app/fonts/*.otf" Link="Fonts/%(Filename)%(Extension)" />
+    <Content Include="../../linux/app/fonts/OFL.txt" Link="Licenses/Geist-OFL.txt"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
   </ItemGroup>
 </Project>

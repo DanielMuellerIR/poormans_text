@@ -11,6 +11,7 @@ mod receipt;
 mod self_test;
 mod source_canvas;
 mod source_raster;
+mod typography;
 
 use gtk::{gio, glib, prelude::*};
 use main_window::{
@@ -82,10 +83,12 @@ impl State {
 }
 
 fn main() -> glib::ExitCode {
+    let _fonts = typography::register();
     let application = gtk::Application::builder()
         .application_id("org.poormanstext.Linux")
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
+    application.connect_startup(|_| typography::apply());
     let session: Rc<RefCell<Option<(Shared, View)>>> = Rc::new(RefCell::new(None));
     {
         let session = session.clone();

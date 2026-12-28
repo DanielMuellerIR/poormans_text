@@ -65,7 +65,7 @@ function New-FormScan([string] $Path) {
     $image = 'FF22' * 32768 + '>'
     $records = @(
         '<< /Type /Catalog /Pages 2 0 R >>'
-        '<< /Type /Pages /Kids [3 0 R 4 0 R 11 0 R 13 0 R 15 0 R] /Count 5 >>'
+        '<< /Type /Pages /Kids [3 0 R 4 0 R 11 0 R 13 0 R 15 0 R 17 0 R] /Count 6 >>'
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $resources /Contents 6 0 R >>"
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $resources /Contents 7 0 R >>"
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
@@ -80,6 +80,8 @@ function New-FormScan([string] $Path) {
         (New-PdfStream '' "$heading q 90 60 40 30 re W n 0.8 0 0 0.8 20 20 cm /Outer Do Q")
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $($resources.Replace('8 0 R','16 0 R')) /Contents 6 0 R >>"
         (New-PdfStream '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [0 1 -1 0 350 0] /Resources << /XObject << /Inner 9 0 R >> >>' '/Inner Do')
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $($resources.Replace('/Outer 8 0 R','/Scan 10 0 R')) /Contents 18 0 R >>"
+        (New-PdfStream '' "$heading q 40 20 m 260 20 l 276 20 280 24 280 40 c 280 410 l 280 426 276 430 260 430 c 40 430 l 24 430 20 426 20 410 c 20 40 l 20 24 24 20 40 20 c h W n 300 0 0 450 0 0 cm /Scan Do Q")
     )
     Write-PdfFixture $Path $records
 }
@@ -188,6 +190,9 @@ try {
     Assert-Media ((Invoke-Media 'probe' 'image').version -eq 1) 'The WIC probe failed.'
 
     $mediaDirectory = Split-Path -Parent $MediaExecutable
+    if (Test-Path -LiteralPath (Join-Path $mediaDirectory 'pmt-media.runtime-files.json')) {
+        $mediaDirectory = Join-Path $mediaDirectory 'Media'
+    }
     $tesseract = Join-Path $mediaDirectory 'tesseract.exe'
     $models = Join-Path $mediaDirectory 'tessdata'
     $languages = & $tesseract '--tessdata-dir' $models '--list-langs'
@@ -216,12 +221,12 @@ try {
     $forms = Join-Path $work 'forms.pdf'
     New-FormScan $forms
     $formHash = (Get-FileHash -LiteralPath $forms).Hash
-    [System.IO.File]::WriteAllText($selection, '[1,2,3,4,5]')
+    [System.IO.File]::WriteAllText($selection, '[1,2,3,4,5,6]')
     $null = Invoke-Media 'pdf-text' $forms $selection
-    foreach ($number in 1..5) {
+    foreach ($number in 1..6) {
         $page = Get-Content -Raw "page-$number.json" | ConvertFrom-Json
         Assert-Media ($page.text.Trim() -eq 'Digital heading for the scanned page') 'The digital heading was lost.'
-        Assert-Media ($page.hasGraphics -and ($page.scanCandidate -eq ($number -eq 1))) "Invalid scan candidate on Form XObject page $number."
+        Assert-Media ($page.hasGraphics -and ($page.scanCandidate -eq ($number -in 1,6))) "Invalid scan candidate on Form XObject page $number."
         Remove-Item -LiteralPath "page-$number.json"
     }
     Assert-Media ((Get-FileHash -LiteralPath $forms).Hash -eq $formHash) 'The PDF source changed.'

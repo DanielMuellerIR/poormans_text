@@ -21,14 +21,20 @@ internal sealed class UpdateDownload : IDisposable
         lease = CreateExclusive(marker, asynchronous: false);
     }
 
-    internal FileStream CreateFile()
+    internal FileStream CreateFile(Action? beforeReceipt = null)
     {
-        var file = CreateExclusive(FileName, asynchronous: true);
+        var file = CreateExclusive(FileName, asynchronous: true, deleteOnClose: true);
         try
         {
+            beforeReceipt?.Invoke();
             var receipt = Receipt(file.SafeFileHandle);
             lease.Write(receipt);
             lease.Flush(true);
+            // Erst die dauerhaft geschriebene Dateikennung übernimmt die
+            // Bereinigung für den Fall eines Prozessabbruchs.
+            uint flags = 0x8; // FILE_DISPOSITION_ON_CLOSE ohne FILE_DISPOSITION_DELETE
+            if (!SetFileInformationByHandle(file.SafeFileHandle, 21 /* FileDispositionInfoEx */, ref flags, 4))
+                throw new IOException("Cannot retain the update file.");
             identity = receipt;
             return file;
         }
@@ -40,10 +46,11 @@ internal sealed class UpdateDownload : IDisposable
         }
     }
 
-    private static FileStream CreateExclusive(string path, bool asynchronous)
+    private static FileStream CreateExclusive(string path, bool asynchronous, bool deleteOnClose = false)
     {
         var handle = CreateFileW(path, 0x40010000 /* GENERIC_WRITE | DELETE */, 0, IntPtr.Zero,
-            1 /* CREATE_NEW */, 0x00200000 | (asynchronous ? 0x40000000u : 0), IntPtr.Zero);
+            1 /* CREATE_NEW */, 0x00200000 | (asynchronous ? 0x40000000u : 0) |
+            (deleteOnClose ? 0x04000000u : 0), IntPtr.Zero);
         if (handle.IsInvalid) throw new IOException("Cannot create the update file.");
         try { return new FileStream(handle, FileAccess.Write, asynchronous ? 81920 : 1, asynchronous); }
         catch { MarkDeleted(handle); handle.Dispose(); throw; }
@@ -84,15 +91,24 @@ internal sealed class UpdateDownload : IDisposable
         try
         {
             using var receipt = OpenExclusive(marker);
-            if (receipt.IsInvalid || RandomAccess.GetLength(receipt) != ReceiptSize) return;
-            Span<byte> expected = stackalloc byte[ReceiptSize];
-            if (RandomAccess.Read(receipt, expected, 0) != ReceiptSize || !expected.StartsWith(Magic)) return;
+            if (receipt.IsInvalid) return;
+            long length = RandomAccess.GetLength(receipt);
+            if (length > ReceiptSize) return;
+            Span<byte> expected = stackalloc byte[(int)length];
+            int magicLength = Math.Min(Magic.Length, expected.Length);
+            if (RandomAccess.Read(receipt, expected, 0) != length ||
+                !expected[..magicLength].SequenceEqual(Magic[..magicLength]))
+                return;
             using var file = OpenExclusive(Path.ChangeExtension(marker, ".exe"));
             if (file.IsInvalid)
             {
                 if (Marshal.GetLastWin32Error() != 2) return;
             }
-            else if (expected.SequenceEqual(Receipt(file)) && !MarkDeleted(file)) return;
+            else
+            {
+                if (length != ReceiptSize) return;
+                if (expected.SequenceEqual(Receipt(file)) && !MarkDeleted(file)) return;
+            }
             MarkDeleted(receipt);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

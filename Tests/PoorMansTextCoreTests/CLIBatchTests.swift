@@ -225,6 +225,14 @@ final class CLIBatchTests: XCTestCase {
         XCTAssertTrue(parentResult.standardError.hasPrefix("Error: "))
     }
 
+    func testJSONParserErrorUsesExplicitDisplayLanguage() throws {
+        let result = try runCLI(["--json", "--unknown"], language: "en", display: "de")
+        XCTAssertEqual(result.status, 64)
+        let json = try decodeJSON(result.standardOutput)
+        XCTAssertEqual(json["error"] as? String, "Unknown option: --unknown")
+        XCTAssertEqual(json["displayError"] as? String, "Unbekannte Option: --unknown")
+    }
+
     func testTextModeReportsEachFailureAndASummaryOnStandardError() throws {
         let image = try copyImage(to: "Bild.png")
         let broken = root.appendingPathComponent("Kaputt.png")

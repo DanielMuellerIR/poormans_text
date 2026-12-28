@@ -70,14 +70,36 @@ internal static class SafePaths
     internal static bool HashMatches(string path, string expected) =>
         IsHash(expected) && string.Equals(Hash(path), expected, StringComparison.OrdinalIgnoreCase);
 
-    internal static bool IsInUse(string path)
+    internal static SafeFileHandle? ReserveExecutable(string path, out bool changed)
     {
+        changed = false;
         try { Check(path); }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-        using var handle = CreateFileW(path, GenericWrite, 0, IntPtr.Zero,
-            OpenExisting, FileOpenReparsePoint, IntPtr.Zero);
-        return handle.IsInvalid && Marshal.GetLastWin32Error() is 32 or 33 or 1224;
+        catch (UnsafePathException)
+        {
+            changed = true;
+            return null;
+        }
+        // BACKUP_SEMANTICS lässt auch einen inzwischen eingesetzten Ordner
+        // öffnen. Die Typprüfung und jede Löschvormerkung folgen am Handle.
+        var handle = CreateFileW(path, GenericRead | GenericWrite | Delete, 0, IntPtr.Zero,
+            OpenExisting, FileOpenReparsePoint | FileBackupSemantics, IntPtr.Zero);
+        if (!handle.IsInvalid)
+            return handle;
+        int error = Marshal.GetLastWin32Error();
+        handle.Dispose();
+        if (error is 2 or 3)
+            return null;
+        try
+        {
+            // Der Schreibzugriff auf einen Ordner kann bereits beim Öffnen
+            // scheitern. Die Attributabfrage folgt dem letzten Verweis nicht.
+            changed = (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0;
+            if (changed) return null;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        throw new IOException("Cannot reserve the program file: " + path,
+            new System.ComponentModel.Win32Exception(error));
     }
 
     internal static Removal RemoveOwnedFile(string path, string expected, Action? afterMark = null)
@@ -107,15 +129,29 @@ internal static class SafePaths
             };
         }
 
-        if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo, out var attributes, 8))
+        return RemoveOwnedFile(handle, expected, afterMark);
+    }
+
+    internal static Removal RemoveOwnedFile(SafeFileHandle handle, string expected, Action? afterMark = null)
+    {
+        if (!IsHash(expected))
+            return Removal.Changed;
+        if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo, out TagInformation attributes, 8))
             return Removal.Unavailable;
         if ((attributes.Attributes & ((uint)FileAttributes.ReparsePoint | (uint)FileAttributes.Directory |
             (uint)FileAttributes.ReadOnly)) != 0)
             return Removal.Changed;
 
+        if (!GetFileInformationByHandleEx(handle, FileStandardInfo, out StandardInformation standard, 24))
+            return Removal.Unavailable;
+        if (standard.NumberOfLinks != 1)
+            return Removal.Changed;
+
         try
         {
-            using var stream = new FileStream(handle, FileAccess.Read);
+            // Der Aufrufer hält das Handle bis zum Ende seiner Bereinigung.
+            using var borrowed = new SafeFileHandle(handle.DangerousGetHandle(), ownsHandle: false);
+            using var stream = new FileStream(borrowed, FileAccess.Read);
             if (!string.Equals(Convert.ToHexString(SHA256.HashData(stream)), expected, StringComparison.OrdinalIgnoreCase))
                 return Removal.Changed;
 
@@ -133,14 +169,19 @@ internal static class SafePaths
             {
                 // Schlägt das Austragen fehl, den Manager am noch offenen,
                 // exklusiven Handle für den nächsten Versuch erhalten.
-                delete = 0;
-                if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 4))
-                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                CancelRemoval(handle);
                 throw;
             }
         }
         catch (IOException) { return Removal.Unavailable; }
         catch (UnauthorizedAccessException) { return Removal.Unavailable; }
+    }
+
+    internal static void CancelRemoval(SafeFileHandle handle)
+    {
+        uint delete = 0;
+        if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 4))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
     }
 
     internal static void CopyWorker(Stream source, string destination)
@@ -176,6 +217,7 @@ internal static class SafePaths
     private const uint OpenExisting = 3;
     private const uint FileOpenReparsePoint = 0x00200000;
     private const uint FileBackupSemantics = 0x02000000;
+    private const int FileStandardInfo = 1;
     private const int FileAttributeTagInfo = 9;
     private const int FileDispositionInfo = 4;
 
@@ -186,6 +228,16 @@ internal static class SafePaths
         public uint Tag;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StandardInformation
+    {
+        public long AllocationSize;
+        public long EndOfFile;
+        public uint NumberOfLinks;
+        public byte DeletePending;
+        public byte Directory;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(
         string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
@@ -194,6 +246,11 @@ internal static class SafePaths
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int fileInformationClass,
         out TagInformation information, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int fileInformationClass,
+        out StandardInformation information, uint size);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

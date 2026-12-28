@@ -55,6 +55,27 @@ function Copy-Licenses([string]$Source, [string]$Component) {
     [void][IO.Directory]::CreateDirectory($folder)
     foreach ($item in $items) { [IO.File]::Copy($item.FullName, (Join-Path $folder $item.Name)) }
 }
+function Add-SharedMediaRuntime([string]$Source, [string]$Bundle) {
+    $files = [Collections.Generic.List[string]]::new()
+    $savedBytes = 0L
+    foreach ($file in (Get-ChildItem -LiteralPath $Source -Recurse -File)) {
+        $name = $file.FullName.Substring($Source.Length + 1)
+        $target = Join-Path $Bundle $name
+        if ([IO.File]::Exists($target)) {
+            if ($file.Length -ne [IO.FileInfo]::new($target).Length -or
+                (Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+                throw "App and Media publish different files at the same path: $name"
+            }
+            $savedBytes += $file.Length
+        } else {
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            [IO.File]::Copy($file.FullName, $target)
+        }
+        $files.Add($name.Replace('\','/'))
+    }
+    Write-Verbose "Shared .NET runtime: $savedBytes duplicate bytes omitted."
+    return ,$files
+}
 function Write-PortableZip([string]$Root, [string]$Zip) {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -111,10 +132,10 @@ try {
     }
     Assert-Machine (Join-Path $SwiftRuntime 'swiftCore.dll')
     Copy-Item -LiteralPath (Join-Path $published 'App') -Destination $bundle -Recurse
-    Copy-Item -LiteralPath (Join-Path $published 'Media') -Destination $media -Recurse
+    $mediaRuntime = Add-SharedMediaRuntime (Join-Path $published 'Media') $bundle
     Copy-Item -LiteralPath $swift -Destination $bundle
     Assert-Machine (Join-Path $bundle 'PoorMansText.exe')
-    Assert-Machine (Join-Path $media 'pmt-media.exe')
+    Assert-Machine (Join-Path $bundle 'pmt-media.exe')
     foreach ($file in (Get-ChildItem -LiteralPath $SwiftRuntime -Filter '*.dll' -File)) {
         # Die ARM64-Toolchain 6.4.4 legt auch diese reine x64-Ergänzung
         # neben die nativen VC-Laufzeiten. Kein x64-Modul ins ARM64-App-Verzeichnis übernehmen.
@@ -132,6 +153,15 @@ try {
         $to = Join-Path $bundle $item.Name
         if (!(Test-Path -LiteralPath $to)) { [IO.File]::Copy($item.FullName, $to) }
     }
+    # PDFium behält seine eigenen VC-DLLs neben den übrigen nativen
+    # Medienwerkzeugen. Gleichnamige Swift-DLLs können eine andere Version haben.
+    $mediaRuntime.Add('Media/pdfium.dll')
+    foreach ($item in (Get-ChildItem -LiteralPath $media -File | Where-Object Name -Match '^(msvcp|vcruntime|concrt)14.*\.dll$')) {
+        $mediaRuntime.Add('Media/' + $item.Name)
+    }
+    $mediaRuntime.Sort([StringComparer]::Ordinal)
+    $inventory = ConvertTo-Json -InputObject ($mediaRuntime.ToArray()) -Compress
+    [IO.File]::WriteAllText((Join-Path $bundle 'pmt-media.runtime-files.json'), $inventory)
     $archive = Get-CheckedFile 'https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-windows-x86_64.zip' 'e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247' 'pandoc-3.15.zip'
     Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $work 'pandoc')
     [IO.Directory]::Move((Join-Path $work 'pandoc\pandoc-3.15'), (Join-Path $bundle 'Pandoc'))

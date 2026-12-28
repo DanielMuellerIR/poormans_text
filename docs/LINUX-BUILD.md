@@ -129,7 +129,9 @@ Die Oberfläche wird durch einen eigenen PID-/Netznamespace beaufsichtigt:
 Ohne bestätigten namespace-pidfd startet die CLI nicht. Der Prozessbaum ist vor
 der Abschlussmeldung beendet. Unter `ui/THIRD-PARTY-NOTICES.txt` stehen die
 unveränderten Lizenztexte und Copyright-Hinweise der gelockten Rust-Crates
-samt Hashindex sowie die Hinweise der tatsächlich verwendeten Rust-Toolchain.
+samt Hashindex, die Hinweise der tatsächlich verwendeten Rust-Toolchain und
+die SIL Open Font License 1.1 der eingebetteten Schriftfamilien Geist und
+Geist Mono 1.10.0 von Vercel.
 GTK und seine GNOME-Systembibliotheken bleiben separat lizenzierte Abhängigkeiten.
 
 GUI-Pakete ergänzen `poormans-text-app` und eine `.desktop`-Datei; sie setzen

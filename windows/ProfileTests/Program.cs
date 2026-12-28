@@ -4,12 +4,19 @@ using System.Text;
 using System.Text.Json;
 using PoorMansText;
 
-if (args.Length != 1 || !File.Exists(args[0]))
+bool settingsOnly = args is ["--settings-only"] && OperatingSystem.IsWindows();
+if (!settingsOnly && (args.Length != 1 || !File.Exists(args[0])))
     throw new ArgumentException("Pfad zur gebauten CLI angeben.");
-var cli = Path.GetFullPath(args[0]);
+var cli = settingsOnly ? "" : Path.GetFullPath(args[0]);
 var root = Directory.CreateTempSubdirectory("pmt-profile-");
 try
 {
+    if (settingsOnly)
+    {
+        CheckParallelSettings();
+        Console.WriteLine("Parallele Einstellungen und Reservierung der Updatesuche geprüft.");
+        return;
+    }
     var defaults = new ConversionPreferences();
     var modified = new ConversionPreferences
     {
@@ -174,11 +181,38 @@ void CheckParallelSettings()
     var second = Preferences.Load();
     var stale = Preferences.Load();
     first.AutomaticUpdates = false;
+    first.Language = "de";
+    first.ProfileName = "Office";
+    first.ProfileRevision = "revision";
+    first.Conversion.OcrMethod = "accurate";
     first.Save();
-    second.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
-    second.Save();
+
+    DateTimeOffset now = DateTimeOffset.UtcNow;
+    if (second.ReserveUpdateCheck(automatic: true, now) || second.AutomaticUpdates)
+        throw new InvalidDataException("Der abgeschaltete Startcheck wurde dennoch reserviert.");
+    if (!second.ReserveUpdateCheck(automatic: false, now))
+        throw new InvalidDataException("Die manuelle Updatesuche wurde abgelehnt.");
+    stale.Appearance = "dark";
     stale.Save();
     var saved = Preferences.Load();
-    if (saved.AutomaticUpdates || saved.LastUpdateCheckUtc != second.LastUpdateCheckUtc)
-        throw new InvalidDataException("Eine andere Instanz hat die Update-Einstellungen überschrieben.");
+    if (saved.AutomaticUpdates || saved.LastUpdateCheckUtc != now || saved.Language != "de" ||
+        saved.Appearance != "dark" || saved.ProfileName != "Office" ||
+        saved.ProfileRevision != "revision" || saved.Conversion.OcrMethod != "accurate")
+        throw new InvalidDataException("Eine andere Instanz hat unabhängige Einstellungen überschrieben.");
+
+    saved.AutomaticUpdates = true;
+    saved.Save();
+    var another = Preferences.Load();
+    DateTimeOffset next = now.AddDays(2);
+    if (!saved.ReserveUpdateCheck(automatic: true, next) || another.ReserveUpdateCheck(automatic: true, next) ||
+        another.LastUpdateCheckUtc != next)
+        throw new InvalidDataException("Zwei Instanzen haben denselben automatischen Check reserviert.");
+
+    saved.Conversion.OcrLanguages = "de";
+    saved.Save();
+    another.Conversion.Dehyphenate = true;
+    another.Save();
+    var merged = Preferences.Load();
+    if (merged.Conversion.OcrLanguages != "de" || !merged.Conversion.Dehyphenate)
+        throw new InvalidDataException("Unabhängige Konvertierungsoptionen wurden überschrieben.");
 }

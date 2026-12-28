@@ -122,16 +122,25 @@ dotnet run --project windows/ProfileTests/ProfileTests.csproj -- $cli
 dotnet run --project windows/UpdateTests
 dotnet run --project windows/SetupTests
 dotnet run --project windows/ClipboardTests/ClipboardTests.csproj -- $flatRtfd
-.\windows\Media\test-media.ps1 -MediaExecutable "$bin\Media\pmt-media.exe" -CliExecutable $cli
+.\windows\Media\test-media.ps1 -MediaExecutable "$bin\pmt-media.exe" -CliExecutable $cli
 .\windows\Word\test-legacy-doc.ps1 -Cli $cli -Pandoc "$bin\Pandoc\pandoc.exe"
 .\scripts\windows_checks\Test-Desktop.ps1 -AppExe "$bin\PoorMansText.exe" -TestRoot $testRoot -ReceiptPdf $receiptPdf
 .\windows\Setup\Test-Setup.ps1 -Setup $olderInstaller -Upgrade $newerInstaller -PortableZip $newerZip
 ```
 
+Das portable Paket und das Setup teilen die bytegleichen .NET-Laufzeitdateien
+von Oberfläche und Medienhelfer. Wenn beim Zusammenführen derselbe Pfad
+unterschiedliche Dateien enthält, bricht der Paketbau ab. `pmt-media.exe`
+liegt im Programmordner. Die CLI kopiert für den abgeschotteten
+Medienprozess genau die Dateien aus der Liste
+`pmt-media.runtime-files.json`. PDFium und seine nativen DLLs bleiben mit
+Tesseract und qpdf unter `Media`.
+
 `UpdateTests` prüft unter Windows auch den Abbruch eines Downloadprozesses,
 den Schutz aktiver und ausgetauschter Dateien und den Versionsvergleich bei
 abweichenden Registrierungswerten. `SetupTests` prüft Kopierabbruch, gesperrte
-Löschvormerkung und fehlgeschlagenes Austragen in einem temporären Verzeichnis.
+Löschvormerkung, fehlgeschlagenes Austragen und eine direkt gestartete,
+gemappte EXE in einem temporären Verzeichnis.
 Beide Prüfungen benötigen keine Installation. Der reguläre Desktop-Test wiederholt
 einen Auftrag nach einem leeren Eingabeordner und nach einer nicht beschreibbaren
 Wiederholungsliste. Er prüft dabei auch den Erhalt der erfolgreichen Ausgabe.

@@ -1,4 +1,5 @@
 using PoorMansText.Setup;
+using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
 
 var folder = Directory.CreateTempSubdirectory("pmt-manager-test-");
@@ -34,7 +35,64 @@ try
     }
     if (SafePaths.RemoveOwnedFile(file, hash, () => called = true) != Removal.Removed || !called || File.Exists(file))
         throw new Exception("Erneute Deinstallation fehlgeschlagen.");
-    Console.WriteLine("Teilkopie, Löschvormerkung, Austragen und erneuter Versuch geprüft.");
+    SafePaths.CopyWorker(new MemoryStream("Retired"u8.ToArray()), file);
+    hash = SafePaths.Hash(file);
+    using (var locked = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        try
+        {
+            using var unexpected = SafePaths.ReserveExecutable(file, out _);
+            throw new Exception("Benutzte EXE wurde zur Bereinigung reserviert.");
+        }
+        catch (IOException) { }
+    }
+    using (var reservation = SafePaths.ReserveExecutable(file, out _) ?? throw new Exception("EXE fehlt."))
+    {
+        try
+        {
+            using var unexpected = File.OpenRead(file);
+            throw new Exception("Ein neues Handle konnte die reservierte EXE öffnen.");
+        }
+        catch (IOException) { }
+        if (SafePaths.RemoveOwnedFile(reservation, hash) != Removal.Removed)
+            throw new Exception("Reservierte EXE nicht entfernt.");
+    }
+    if (File.Exists(file)) throw new Exception("EXE nach Bereinigung erhalten.");
+    Directory.CreateDirectory(file);
+    File.WriteAllText(Path.Combine(file, "foreign.txt"), "preserve");
+    using (var replaced = SafePaths.ReserveExecutable(file, out bool changed))
+    {
+        if (!changed && (replaced == null || SafePaths.RemoveOwnedFile(replaced, hash) != Removal.Changed))
+            throw new Exception("Ein ersetzender Ordner gilt als gesperrte EXE.");
+    }
+    if (File.ReadAllText(Path.Combine(file, "foreign.txt")) != "preserve")
+        throw new Exception("Inhalt des ersetzenden Ordners verändert.");
+    string guest = Path.Combine(folder.FullName, "Guest.exe");
+    File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), guest);
+    using var running = Process.Start(new ProcessStartInfo(guest)
+    {
+        ArgumentList = { "/d", "/c", "pause" },
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+    }) ?? throw new Exception("Testprozess nicht gestartet.");
+    try
+    {
+        if (running.WaitForExit(300)) throw new Exception("Testprozess wartet nicht auf Eingabe.");
+        try
+        {
+            using var reserved = SafePaths.ReserveExecutable(guest, out _);
+            throw new Exception("Eine direkt gestartete, gemappte EXE konnte reserviert werden.");
+        }
+        catch (IOException) { }
+    }
+    finally
+    {
+        running.StandardInput.Close();
+        if (!running.WaitForExit(3000)) { running.Kill(); running.WaitForExit(); }
+    }
+    Console.WriteLine("Teilkopie, Löschvormerkung, Austragen, Wiederholung, EXE-Reservierung und gemappte EXE geprüft.");
 }
 finally { folder.Delete(true); }
 

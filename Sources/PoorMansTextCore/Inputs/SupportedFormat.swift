@@ -121,7 +121,7 @@ public struct ExternalToolResolver {
         #if os(Windows)
         case .windowsMedia:
             return fileManager.fileExists(
-                atPath: WindowsMediaBackend.toolsDirectory.appendingPathComponent("pmt-media.exe").path)
+                atPath: WindowsMediaBackend.mediaExecutable(fileManager: fileManager).path)
         case .windowsWord: return WindowsLegacyWordAdapter.isAvailable
         #else
         case .textutil:

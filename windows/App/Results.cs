@@ -89,7 +89,7 @@ public sealed partial class MainWindow
         var name = new TextBox
         {
             Text = Path.GetFileName(result.OutputDirectory), IsReadOnly = true, BorderThickness = new Thickness(0),
-            Background = Brushes.Transparent, FontFamily = new FontFamily("Consolas"),
+            Background = Brushes.Transparent, FontFamily = Typography.Code,
             HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(0),
         };
         name.SetResourceReference(StyleProperty, "PmtOutputName");
@@ -168,7 +168,7 @@ public sealed partial class MainWindow
             var description = result.Ok
                 ? $"{Path.GetFileName(result.OutputDirectory)} · {AssetSummary(result.AssetCount)}" : ConversionMessage(result.Error);
             var summary = Text(description, result.Ok ? Appearance.SecondaryKey : Appearance.ErrorKey);
-            summary.FontFamily = new FontFamily("Consolas");
+            summary.FontFamily = Typography.Code;
             lines.Children.Add(summary);
             row.Children.Add(lines);
             var item = new ListBoxItem { Content = row, Tag = result, Padding = new Thickness(5, 5, 5, 5),

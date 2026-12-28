@@ -1,9 +1,26 @@
+using System.IO;
 using System.Runtime.InteropServices;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
 internal static partial class PdfNative
 {
     private const string Library = "pdfium.dll";
+
+    static PdfNative()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(PdfNative).Assembly, (name, assembly, _) =>
+        {
+            if (name != Library)
+                return IntPtr.Zero;
+
+            string path = Path.Combine(AppContext.BaseDirectory, "Media", Library);
+            // Das portable Paket teilt die .NET-Laufzeit mit der GUI. Die
+            // nativen PDFium-Abhängigkeiten bleiben in ihrem eigenen Ordner.
+            // Ein separat gebauter Medienhelfer lädt weiterhin von nebenan.
+            return File.Exists(path) ? NativeLibrary.Load(path, assembly,
+                DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32) : IntPtr.Zero;
+        });
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Size

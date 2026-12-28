@@ -45,9 +45,10 @@ enum WindowsDOCBackend: LibreOfficeDOCBackend {
             }
             return try withTemporaryDirectory { directory in
                 // Der explizite Eltern-Token hält den Probe-Timeout lokal.
+                let execution = ConversionExecution.current
                 let result = try run(
                     runtime, arguments: ["--probe"], in: directory,
-                    cancellation: ConversionExecution.current?.cancellation, timeout: 45)
+                    cancellation: execution?.cancellation, timeout: min(45, execution?.processTimeout ?? 45))
                 if result.status == 124 { throw ConversionError.processTimedOut }
                 guard result.status == 0 else { throw unavailable }
                 return try JSONDecoder().decode(ProbeReceipt.self, from: Data(result.standardOutput.utf8))

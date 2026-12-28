@@ -60,7 +60,7 @@ public sealed partial class MainWindow
         var check = MenuAction(T("Check for _Updates…", "Nach _Updates suchen…"), "", () => CheckUpdatesAsync(false));
         AutomationProperties.SetAutomationId(check, "checkUpdates");
         file.Items.Add(check);
-        var automatic = new MenuItem
+        var automatic = automaticUpdateItem = new MenuItem
         {
             Header = T("Check for updates automatically", "Automatisch nach Updates suchen"),
             IsCheckable = true, IsChecked = preferences.AutomaticUpdates,
@@ -79,6 +79,8 @@ public sealed partial class MainWindow
         file.Items.Add(new Separator());
     }
 
+    private MenuItem? automaticUpdateItem;
+
     internal async Task CheckUpdatesAsync(bool automatic)
     {
         var now = DateTimeOffset.UtcNow;
@@ -94,17 +96,18 @@ public sealed partial class MainWindow
                 "Schließe vor der Updatesuche die weiteren Fenster von Poor Man’s Text."), Title);
             return;
         }
-        if (!CanPromptForUpdate() || InstalledVersion() is not { } current ||
-            (automatic && (!preferences.AutomaticUpdates ||
-                (preferences.LastUpdateCheckUtc <= now && now - preferences.LastUpdateCheckUtc < TimeSpan.FromDays(1)))))
+        if (!CanPromptForUpdate() || InstalledVersion() is not { } current)
             return;
         using var request = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         checking = request;
         manualCheck = !automatic;
-        preferences.LastUpdateCheckUtc = now;
-        SaveSettings();
         try
         {
+            bool reserved = preferences.ReserveUpdateCheck(automatic, now);
+            if (automaticUpdateItem != null)
+                automaticUpdateItem.IsChecked = preferences.AutomaticUpdates;
+            if (!reserved)
+                return;
             var architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
             var update = await WindowsUpdate.CheckAsync(current, architecture, request.Token);
             if (!CanPromptForUpdate() || request.IsCancellationRequested || InstalledVersion() != current)

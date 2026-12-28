@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 using static PoorMansText.Setup.Program;
 
 namespace PoorMansText.Setup;
@@ -167,7 +168,6 @@ internal static class Engine
         }
 
         Artifacts.Apply(state, warnings);
-        CleanRetired(state, warnings);
         return warnings;
     }
 
@@ -527,18 +527,70 @@ internal static class Engine
 
     private static bool RemoveInstalledFiles(InstalledVersion version, string directory, List<string> warnings)
     {
-        if (SafePaths.IsInUse(SafePaths.Child(directory, GuiName)) ||
-            SafePaths.IsInUse(SafePaths.Child(directory, CliName)))
-            return true;
+        var executables = new Dictionary<string, SafeFileHandle?>(StringComparer.OrdinalIgnoreCase);
         bool pending = false;
-        foreach (var item in version.Files)
+        try
         {
-            string path = SafePaths.Child(directory, item.Key);
-            var outcome = SafePaths.RemoveOwnedFile(path, item.Value);
+            try
+            {
+                // Keine Laufzeitdatei entfernen, solange ein bekanntes Programm
+                // des Bundles läuft oder noch gestartet werden kann.
+                foreach (string name in version.Files.Keys.Where(name =>
+                    name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var handle = SafePaths.ReserveExecutable(SafePaths.Child(directory, name), out bool changed);
+                    executables.Add(name, handle);
+                    if (changed) Remove(name, Removal.Changed);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+
+            // Eine gemappte EXE kann erst die Löschvormerkung ablehnen.
+            // Bis alle EXEs geprüft sind, behalten wir die Handles und können
+            // bereits gesetzte Vormerkungen am selben Objekt zurücknehmen.
+            var marked = new List<SafeFileHandle>();
+            bool allExecutablesChecked = false;
+            try
+            {
+                foreach (var executable in executables)
+                {
+                    if (executable.Value is not { } handle)
+                        continue;
+                    var outcome = SafePaths.RemoveOwnedFile(handle, version.Files[executable.Key]);
+                    if (outcome == Removal.Removed)
+                        marked.Add(handle);
+                    Remove(executable.Key, outcome);
+                    if (pending)
+                        return true;
+                }
+                allExecutablesChecked = true;
+            }
+            finally
+            {
+                if (!allExecutablesChecked)
+                    foreach (var handle in marked)
+                        SafePaths.CancelRemoval(handle);
+            }
+
+            foreach (var item in version.Files.Where(item => !executables.ContainsKey(item.Key)))
+                Remove(item.Key, SafePaths.RemoveOwnedFile(SafePaths.Child(directory, item.Key), item.Value));
+        }
+        finally
+        {
+            foreach (var handle in executables.Values)
+                handle?.Dispose();
+        }
+
+        void Remove(string name, Removal outcome)
+        {
             pending |= outcome is Removal.InUse or Removal.Unavailable;
             if (outcome == Removal.Changed)
-                warnings.Add(T("A changed file was kept: ", "Eine geänderte Datei wurde erhalten: ") + path);
+                warnings.Add(T("A changed file was kept: ", "Eine geänderte Datei wurde erhalten: ") + SafePaths.Child(directory, name));
         }
+
         foreach (string item in version.Directories.OrderByDescending(name => name.Length))
             RemoveEmpty(SafePaths.Child(directory, item));
         if (!RemoveEmpty(directory) && !pending)
@@ -548,7 +600,11 @@ internal static class Engine
 
     private static void CleanRetired(State state, List<string> warnings)
     {
-        state.Retired = state.Retired.Where(version => RemoveInstalledFiles(version, warnings)).ToList();
+        state.Retired = state.Retired.Where(version =>
+            string.Equals(version.Directory, state.Active?.Directory, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(version.Directory, state.Pending?.Application.Directory, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(version.Directory, state.PreparedApplication?.Directory, StringComparison.OrdinalIgnoreCase) ||
+            RemoveInstalledFiles(version, warnings)).ToList();
         foreach (var item in state.RetiredManagers.ToArray())
         {
             if (!Regex.IsMatch(item.Key, @"\A\.(?:next|previous)-[a-fA-F0-9]{32}\.exe\z"))
@@ -584,19 +640,46 @@ internal static class Engine
     {
         if (!Directory.Exists(Control))
             throw NotInstalled();
-        // Das alte Bundle darf erst nach der Prozesserzeugung bereinigt
-        // werden. Ab dann hält der Windows-Loader die EXE geöffnet.
-        using var installationLock = Lock(wait: true);
-        var active = ReadState()?.Active ?? throw NotInstalled();
-        string directory = ApplicationDirectory(active);
-        string exe = SafePaths.Child(directory, GuiName);
-        SafePaths.Check(exe);
-        var start = new ProcessStartInfo(exe) { WorkingDirectory = directory, UseShellExecute = false };
-        if (arguments is ["--", ..])
-            arguments = arguments[1..];
-        foreach (string argument in arguments)
-            start.ArgumentList.Add(argument);
-        Process.Start(start)?.Dispose();
+        // Setup und Launcher müssen denselben publizierten Zustand verwenden.
+        // Während die GUI startet, bleibt die Sperre für andere Starts frei.
+        InstalledVersion active;
+        string activation = Guid.NewGuid().ToString("N");
+        string eventName = @"Local\PoorMansText-Ready-" + activation;
+        using var startup = new EventWaitHandle(false, EventResetMode.AutoReset, eventName);
+        bool cleanup;
+        using (Lock(wait: true))
+        {
+            var state = ReadState() ?? throw NotInstalled();
+            active = state.Active ?? throw NotInstalled();
+            string directory = ApplicationDirectory(active);
+            string exe = SafePaths.Child(directory, GuiName);
+            SafePaths.Check(exe);
+            var start = new ProcessStartInfo(exe) { WorkingDirectory = directory, UseShellExecute = false };
+            if (arguments is ["--", ..])
+                arguments = arguments[1..];
+            foreach (string argument in arguments)
+                start.ArgumentList.Add(argument);
+            bool hasRetiredFiles = state.Retired.Count != 0 || state.RetiredManagers.Count != 0;
+            using var image = hasRetiredFiles ? File.OpenRead(exe) : null;
+            cleanup = image != null && active.Files.TryGetValue(GuiName, out string? digest) &&
+                SameHash(Convert.ToHexString(SHA256.HashData(image)), digest);
+            if (cleanup)
+                start.Environment["PMT_SETUP_READY"] = activation;
+            else
+                start.Environment.Remove("PMT_SETUP_READY");
+            Process.Start(start)?.Dispose();
+        }
+        if (!cleanup || !startup.WaitOne(TimeSpan.FromSeconds(15)))
+            return;
+        try
+        {
+            using var installationLock = Lock(wait: true);
+            State? state = ReadState();
+            if (state?.Active?.Directory == active.Directory)
+                CleanRetired(state, []);
+        }
+        catch (IOException) { /* Beim nächsten Start erneut versuchen. */ }
+        catch (UnauthorizedAccessException) { /* Zum Start ist keine Bereinigung nötig. */ }
     }
 
     internal static void LaunchCli()

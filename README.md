@@ -173,7 +173,7 @@ swift test
 
 [macOS build and test guide](docs/BUILD-AND-TEST.md) · [Linux build and packaging](docs/LINUX-BUILD.md) · [Windows build and tests](docs/WINDOWS-BUILD.md) · [Architecture](docs/ARCHITECTURE.md)
 
-Source version **0.41.33**. [Release notes](docs/releases/0.41.33.md) · [Changelog](CHANGELOG.md)
+Source version **0.41.34**. [Release notes](docs/releases/0.41.33.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

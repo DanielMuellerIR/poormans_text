@@ -116,7 +116,8 @@ public enum ReceiptPDF {
                 geometryError: geometryError)
             let rotation = (page.rotation % 360 + 360) % 360
             pages.append(
-                ReceiptPage(pointsPerMillimeter: pointsPerMillimeter, words: words, displayRotation: rotation))
+                ReceiptPage(pointsPerMillimeter: pointsPerMillimeter, words: words, displayRotation: rotation)
+            )
         }
         let completed = try ReceiptOCR.complete(pages) { index in
             guard let page = pdf.page(at: index) else {
@@ -166,8 +167,10 @@ public enum ReceiptPDF {
                     "The PDF crop boundary is too close to embedded text for reliable extraction.")
             }
             guard let bounds = scaled(wordBounds, by: pointsPerMillimeter) else { throw geometryError }
-            words.append(ReceiptWord(text: word, rectangle: ReceiptRectangle(bounds), line: line,
-                                     origin: .embeddedText, isUncertain: false, followsRotation: followsRotation))
+            words.append(
+                ReceiptWord(
+                    text: word, rectangle: ReceiptRectangle(bounds), line: line,
+                    origin: .embeddedText, isUncertain: false, followsRotation: followsRotation))
             followsRotation = false
             word = ""
             wordBounds = .null
@@ -235,18 +238,22 @@ public enum ReceiptPDF {
                 // erscheinen. Benachbarte Glyphen laufen dann entlang der PDF-Y-Achse.
                 let deltaX = abs(bounds.midX - previousGlyph.midX)
                 let deltaY = abs(bounds.midY - previousGlyph.midY)
-                let vertical = page.rotation % 180 != 0 && deltaY > deltaX
+                let vertical =
+                    page.rotation % 180 != 0 && deltaY > deltaX
                     && deltaX <= min(bounds.width, previousGlyph.width) * 0.5
-                let gap = vertical
+                let gap =
+                    vertical
                     ? max(bounds.minY - previousGlyph.maxY, previousGlyph.minY - bounds.maxY)
                     : max(bounds.minX - previousGlyph.maxX, previousGlyph.minX - bounds.maxX)
-                let height = vertical
+                let height =
+                    vertical
                     ? max(bounds.width, previousGlyph.width) : max(bounds.height, previousGlyph.height)
                 if gap > max(12, height * 1.5) || (vertical ? deltaX : deltaY) > height * 0.75 {
                     try finishWord()
                     line += 1
                 }
-                let reversed = abs(page.rotation % 360) == 180 && bounds.midX < previousGlyph.midX && deltaX > deltaY
+                let reversed =
+                    abs(page.rotation % 360) == 180 && bounds.midX < previousGlyph.midX && deltaX > deltaY
                 if !word.isEmpty && (vertical || reversed) { followsRotation = true }
             }
             word.append(contentsOf: value)

@@ -145,7 +145,8 @@ struct ReceiptInvoice: Sendable {
                             afterPayments += 1
                         }
                     }
-                    let hasFollowingItem = afterPayments < pageRows.count
+                    let hasFollowingItem =
+                        afterPayments < pageRows.count
                         && header(pageRows[afterPayments]) == nil
                         && lineItem(pageRows[afterPayments], columns: layout, page: page) != nil
                     // Eine einzelne „Tax“-Position kann Teil der Tabelle sein, solange
@@ -202,7 +203,9 @@ struct ReceiptInvoice: Sendable {
                         continue
                     }
                     items.append(item)
-                    if uncertainHeader || item.sources.contains(where: { $0.uncertain == true }) { incomplete = true }
+                    if uncertainHeader || item.sources.contains(where: { $0.uncertain == true }) {
+                        incomplete = true
+                    }
                     tableRows += 1
                     itemEvidenceCount += item.sources.count
                 }

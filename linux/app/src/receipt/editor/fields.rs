@@ -204,8 +204,7 @@ impl Editor {
                                     .entry(source.clone())
                                     .or_default()
                                     .insert(id.clone(), index);
-                                if let Some(corrections) = state.corrections.get_mut(&source)
-                                {
+                                if let Some(corrections) = state.corrections.get_mut(&source) {
                                     corrections.remove(&id);
                                 }
                                 drop(state);

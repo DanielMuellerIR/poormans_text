@@ -529,7 +529,9 @@ struct ReceiptEditorView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .onTapGesture {
-                        if value.status != .ambiguous || value.value != nil { mark(selectedSources(for: value)) }
+                        if value.status != .ambiguous || value.value != nil {
+                            mark(selectedSources(for: value))
+                        }
                     }
                 HStack {
                     Text(statusDescription(value.status)).font(.caption).foregroundStyle(.secondary)

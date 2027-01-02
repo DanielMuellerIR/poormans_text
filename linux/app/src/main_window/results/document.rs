@@ -40,7 +40,9 @@ pub(super) fn section_for_search(
     search: &Search,
     cancel: &AtomicBool,
 ) -> Result<Section, String> {
-    let through = search.hit().filter(|hit| hit / SECTION_BYTES == index)
+    let through = search
+        .hit()
+        .filter(|hit| hit / SECTION_BYTES == index)
         .map(|hit| hit + search.query.len() as u64);
     section_through(document, index, through, cancel)
 }
@@ -54,7 +56,9 @@ fn section_through(
     let count = document.byte_count().div_ceil(SECTION_BYTES).max(1);
     let index = index.min(count - 1);
     let from = index * SECTION_BYTES;
-    let end = (from + SECTION_BYTES).max(through.unwrap_or(0)).min(document.byte_count());
+    let end = (from + SECTION_BYTES)
+        .max(through.unwrap_or(0))
+        .min(document.byte_count());
     let length = end - from;
     let overlap = 3.min(document.byte_count() - from - length);
     let (text, byte_start) = document.with_current_file(|mut file| {
@@ -290,10 +294,15 @@ mod tests {
         let result = find(&snapshot, "🦊Finalfündig".into(), 0, &cancel).unwrap();
         assert_eq!(result.total, 1);
         assert_eq!(result.hit(), Some(start as u64));
-        let excerpt = section_for_search(&snapshot, start as u64 / SECTION_BYTES, &result, &cancel).unwrap();
+        let excerpt =
+            section_for_search(&snapshot, start as u64 / SECTION_BYTES, &result, &cancel).unwrap();
         let selection = excerpt.match_offsets(&result).unwrap();
-        let visible = excerpt.text.chars().skip(selection.start as usize)
-            .take(selection.len()).collect::<String>();
+        let visible = excerpt
+            .text
+            .chars()
+            .skip(selection.start as usize)
+            .take(selection.len())
+            .collect::<String>();
         assert_eq!(visible, result.query);
     }
 

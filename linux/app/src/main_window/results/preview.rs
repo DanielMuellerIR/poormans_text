@@ -293,7 +293,9 @@ impl Preview {
     }
 
     fn render(&self, loaded: Loaded) {
-        let Section { text, index, count, .. } = &loaded.section;
+        let Section {
+            text, index, count, ..
+        } = &loaded.section;
         let number = index + 1;
         let position = if *count <= 1 {
             String::new()

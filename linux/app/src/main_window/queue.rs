@@ -102,8 +102,11 @@ impl Run {
     }
 
     fn effective_destination(&self) -> Option<&str> {
-        crate::model::destination_path(&self.destination)
-            .or_else(|| self.profile_destination.as_deref().and_then(crate::model::destination_path))
+        crate::model::destination_path(&self.destination).or_else(|| {
+            self.profile_destination
+                .as_deref()
+                .and_then(crate::model::destination_path)
+        })
     }
 
     fn summary(&self) -> String {
@@ -387,7 +390,8 @@ impl Queue {
             let description = format!(
                 "{} · {}",
                 run.summary(),
-                run.effective_destination().unwrap_or_else(|| tr("Neben der Quelle", "Beside the source"))
+                run.effective_destination()
+                    .unwrap_or_else(|| tr("Neben der Quelle", "Beside the source"))
             );
             let name = label(&description);
             name.set_tooltip_text(Some(&description));
@@ -588,7 +592,9 @@ pub(super) fn freeze_profile(
                 run.profile_bound = profile.get("documentBinding").is_some_and(Value::is_object)
                     && !run.profile.discard_bound_selection;
                 run.profile_destination = if run.profile.allow_local {
-                    profile["localTargets"]["outputDirectory"].as_str().map(str::to_owned)
+                    profile["localTargets"]["outputDirectory"]
+                        .as_str()
+                        .map(str::to_owned)
                 } else {
                     None
                 };
@@ -628,7 +634,11 @@ pub(super) fn freeze_profile(
 }
 
 fn start_next(state: &Shared, view: &View) {
-    if !view.queue.playing.get() || view.queue.active.get() || state.borrow().closing || state.borrow().is_busy() {
+    if !view.queue.playing.get()
+        || view.queue.active.get()
+        || state.borrow().closing
+        || state.borrow().is_busy()
+    {
         return;
     }
     let run = view.queue.pending.borrow_mut().pop_front();
@@ -728,7 +738,10 @@ fn show_plan(state: &Shared, view: &View, run: Run, response: &Value) {
     let rows = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let mut choices = Vec::new();
     for entry in entries {
-        let Some(input) = entry["enumeratedInput"].as_str().or_else(|| entry["input"].as_str()) else {
+        let Some(input) = entry["enumeratedInput"]
+            .as_str()
+            .or_else(|| entry["input"].as_str())
+        else {
             continue;
         };
         let row = gtk::Box::new(gtk::Orientation::Vertical, 3);
@@ -790,7 +803,11 @@ fn show_plan(state: &Shared, view: &View, run: Run, response: &Value) {
             row.append(&note);
         }
         rows.append(&row);
-        choices.push((entry["inputID"].as_str().unwrap_or_default().to_owned(), item, conflict));
+        choices.push((
+            entry["inputID"].as_str().unwrap_or_default().to_owned(),
+            item,
+            conflict,
+        ));
     }
     outer.append(&scroll(&rows, 235));
     let rename = gtk::CheckButton::with_label(tr(
@@ -997,10 +1014,12 @@ mod tests {
         let valid_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         assert!(serialize_plan_selection(&[]).is_err());
         assert!(serialize_plan_selection(&["short"]).is_err());
-        assert!(serialize_plan_selection(&[
-            "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
-        ])
-        .is_err());
+        assert!(
+            serialize_plan_selection(&[
+                "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+            ])
+            .is_err()
+        );
 
         // 14 + 67 * 250_406 = 16_777_216 Bytes (exakte 16-MiB-Lesegrenze der CLI).
         let at_limit = vec![valid_id; 250_406];

@@ -106,7 +106,8 @@ public enum InputEnumerationError: LocalizedError, Equatable, Sendable {
     public var inputURL: URL {
         switch self {
         case .inputDoesNotExist(let url), .noSupportedDocuments(let url),
-            .earlierResult(let url), .fileSystemFailure(let url, _): return url
+            .earlierResult(let url), .fileSystemFailure(let url, _):
+            return url
         }
     }
 

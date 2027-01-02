@@ -167,7 +167,8 @@ public final class AppModel: ObservableObject {
         case .failed(let input, let message):
             let sources = failedEnumerationInputs.isEmpty ? input.map { [$0] } ?? [] : failedEnumerationInputs
             if !sources.isEmpty {
-                previousJobs.append(sources.map { PreviousItem(BatchItem(input: $0, outcome: .failed(message))) })
+                previousJobs.append(
+                    sources.map { PreviousItem(BatchItem(input: $0, outcome: .failed(message))) })
             }
         default: break
         }

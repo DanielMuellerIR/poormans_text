@@ -16,8 +16,9 @@ struct WindowsReceiptPDF {
         let followsRotation: Bool?
 
         var receiptWord: ReceiptWord {
-            ReceiptWord(text: text, rectangle: rectangle, line: line, origin: .embeddedText,
-                        isUncertain: false, followsRotation: followsRotation == true)
+            ReceiptWord(
+                text: text, rectangle: rectangle, line: line, origin: .embeddedText,
+                isUncertain: false, followsRotation: followsRotation == true)
         }
     }
 

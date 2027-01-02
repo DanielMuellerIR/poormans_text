@@ -146,7 +146,9 @@ public enum ReceiptExtractor {
             init(positioned: [ReceiptPositionedWord], followsRotation: Bool) {
                 self.followsRotation = followsRotation
                 let words = positioned.map {
-                    Word(original: $0.source, label: ReceiptExtractor.normalizeLabel($0.text), bounds: $0.bounds)
+                    Word(
+                        original: $0.source, label: ReceiptExtractor.normalizeLabel($0.text),
+                        bounds: $0.bounds)
                 }
                 lines = Dictionary(grouping: words, by: { $0.original.line }).values.map { line in
                     line.sorted { $0.bounds.minX < $1.bounds.minX }
@@ -179,7 +181,9 @@ public enum ReceiptExtractor {
                 return words[start..<end]
             }
 
-            private static func boundary(in words: [Word], startingAt start: Int, where predicate: (Word) -> Bool)
+            private static func boundary(
+                in words: [Word], startingAt start: Int, where predicate: (Word) -> Bool
+            )
                 -> Int
             {
                 var lower = start
@@ -272,7 +276,8 @@ public enum ReceiptExtractor {
                 for rawLine in frame.lines {
                     if visited.isMultiple(of: 1_024) { try checkCancellation() }
                     visited += 1
-                    let line = mixedOrientation
+                    let line =
+                        mixedOrientation
                         ? rawLine.filter {
                             $0.original.text.count <= 1
                                 || $0.original.followsRotation == frame.followsRotation

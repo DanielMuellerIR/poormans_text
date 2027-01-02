@@ -307,7 +307,8 @@ struct BatchOutputPlan: Sendable {
         for output in outputs.compactMap({ $0 }) { try WindowsFileSystem.validate(output) }
         #endif
         resolvedOutputs = outputs.map { $0?.resolvingSymlinksInPath() }
-        try BatchSourceProtection.validate(outputs.compactMap { $0 } + roots, sources: sources, cancellation: cancellation)
+        try BatchSourceProtection.validate(
+            outputs.compactMap { $0 } + roots, sources: sources, cancellation: cancellation)
         var reserved = BatchOutputReservations()
         var errors: [Int: ConversionError] = [:]
         for (index, output) in outputs.enumerated() {

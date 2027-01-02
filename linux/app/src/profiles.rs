@@ -1,9 +1,9 @@
+use crate::main_window::TemporaryDirectory;
 use crate::model::{FlagOption, ValueOption};
 use crate::{
     Shared, View, bounded_dropdown, dialog_error, label, launch_completed, model::tr,
     reject_remote, row, ticket_current,
 };
-use crate::main_window::TemporaryDirectory;
 use gtk::{gio, glib, prelude::*};
 use pmt_bridge::Bridge;
 use serde_json::Value;
@@ -652,11 +652,7 @@ fn compare_options(view: &View, profile: &Value) {
     let bundle = options["outputLayout"].as_str() == Some("textbundle");
     add(
         tr("Ausgabe", "Output"),
-        if bundle {
-            "TextBundle"
-        } else {
-            folder
-        },
+        if bundle { "TextBundle" } else { folder },
         if view.controls.flag(FlagOption::TextBundle).is_active() {
             "TextBundle"
         } else {

@@ -182,7 +182,11 @@ impl State {
                     .fields
                     .iter()
                     .map(|field| {
-                        let FieldReview { status, diagnostic, selected_source } = review
+                        let FieldReview {
+                            status,
+                            diagnostic,
+                            selected_source,
+                        } = review
                             .remove(&field.name)
                             .ok_or("Missing receipt field status")?;
                         Ok(FieldValue {

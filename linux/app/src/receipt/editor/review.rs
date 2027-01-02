@@ -182,14 +182,22 @@ impl Editor {
         );
         let content = padded(10, 16);
         section(&content, tr("Treffer pro Beleg", "Matches per receipt"));
-        let paths = documents.iter().map(|document| {
-            document["source"].as_str().unwrap_or_default()
-        }).collect::<Vec<_>>();
-        let names = paths.iter().map(|path| file_name(Path::new(path))).collect::<Vec<_>>();
+        let paths = documents
+            .iter()
+            .map(|document| document["source"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>();
+        let names = paths
+            .iter()
+            .map(|path| file_name(Path::new(path)))
+            .collect::<Vec<_>>();
         for (index, document) in documents.iter().enumerate() {
             let path = paths[index];
             let name = &names[index];
-            let title = if names.iter().filter(|other| *other == name).count() > 1 { path } else { name };
+            let title = if names.iter().filter(|other| *other == name).count() > 1 {
+                path
+            } else {
+                name
+            };
             let heading = label(title);
             heading.add_css_class("heading");
             heading.set_tooltip_text(Some(path));

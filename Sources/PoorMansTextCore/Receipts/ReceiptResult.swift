@@ -17,8 +17,10 @@ public struct ReceiptWord: Sendable {
         self.init(text: text, rectangle: rectangle, line: line, origin: origin, isUncertain: false)
     }
 
-    init(text: String, rectangle: ReceiptRectangle, line: Int, origin: ReceiptOrigin, isUncertain: Bool,
-         followsRotation: Bool = false) {
+    init(
+        text: String, rectangle: ReceiptRectangle, line: Int, origin: ReceiptOrigin, isUncertain: Bool,
+        followsRotation: Bool = false
+    ) {
         self.text = text
         self.rectangle = rectangle
         self.line = line
@@ -106,7 +108,9 @@ public struct ReceiptEvidence: Codable, Sendable {
     public let origin: ReceiptOrigin
     let uncertain: Bool?
 
-    init(page: Int, rectangle: ReceiptRectangle, text: String, origin: ReceiptOrigin, isUncertain: Bool = false) {
+    init(
+        page: Int, rectangle: ReceiptRectangle, text: String, origin: ReceiptOrigin, isUncertain: Bool = false
+    ) {
         self.page = page
         self.rectangle = rectangle
         self.text = text

@@ -79,7 +79,8 @@ public struct BatchPreflight: Sendable {
                 let required = availability?.format.requiredTools, required.contains(.pandoc)
             {
                 let key = Data(executable.path.utf8)
-                let available = pandocAvailability[key]
+                let available =
+                    pandocAvailability[key]
                     ?? ExternalToolResolver(pandocExecutable: executable).isAvailable(.pandoc)
                 pandocAvailability[key] = available
                 tools = required.filter { $0 == .pandoc ? !available : tools.contains($0) }

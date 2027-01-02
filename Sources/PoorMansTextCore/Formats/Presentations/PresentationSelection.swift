@@ -13,6 +13,15 @@ public struct PresentationSlideSummary: Codable, Hashable, Sendable {
     public let number: Int
     public let title: String?
     public let hasNotes: Bool
+    /// Erste sichtbare Textzeilen neben dem Titel. Alte Berichte können das Feld auslassen.
+    public let bodyPreview: [String]?
+
+    init(number: Int, title: String?, hasNotes: Bool, bodyPreview: [String]? = nil) {
+        self.number = number
+        self.title = title
+        self.hasNotes = hasNotes
+        self.bodyPreview = bodyPreview
+    }
 }
 
 public struct PresentationContentSummary: Codable, Sendable {

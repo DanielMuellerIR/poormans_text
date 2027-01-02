@@ -130,6 +130,35 @@ extension AppModel {
         // als manuelle Einstellungen weiterverwendet, auch für Mehrfachimporte.
         try selectProfile(named: nil)
     }
+    public func restoreProfileValue(_ option: AppProfileOption) throws {
+        guard acceptsNewDocuments, let profile = selectedProfile else {
+            throw AppProfileFailure(key: "Choose a saved profile first.")
+        }
+        try profileInvocation().verify()
+        var values = settings.values
+        option.restore(&values, profile.options)
+        settings.values = values
+    }
+    public func importProfile(_ snapshot: ConversionProfile, includeLocalTargets: Bool = false) throws {
+        guard acceptsNewDocuments else {
+            throw AppProfileFailure(key: "Wait for the current conversion before changing profiles.")
+        }
+        var profile = snapshot
+        if !includeLocalTargets { profile.localTargets = nil }
+        try profileStore.save(profile, allowLocalTargets: includeLocalTargets)
+        refreshProfiles()
+    }
+    public func exportProfile(
+        _ snapshot: ConversionProfile, to url: URL, includeLocalTargets: Bool = false
+    ) throws {
+        guard try profileStore.load(named: snapshot.name) == snapshot else {
+            throw AppProfileFailure(
+                key: "The saved profile changed. Reload it or use current settings without a profile.")
+        }
+        var profile = snapshot
+        if !includeLocalTargets { profile.localTargets = nil }
+        try ConversionProfileStore.export(profile, to: url, allowLocalTargets: includeLocalTargets)
+    }
     public func addExampleProfile(scans: Bool) throws {
         let options =
             scans

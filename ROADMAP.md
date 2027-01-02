@@ -41,12 +41,6 @@ dokumentiert die geprüften Desktop-, Paket- und Belegabläufe.
   Fotos erweitern; Inhaltsbestand, Zellzuordnung, Lesereihenfolge, Laufzeit
   und Speicherbedarf entscheiden über seinen Einsatz.
 
-## Mögliche spätere Erweiterung
-
-Eine Vorplanung von Stapelläufen mit Zielübersicht und früher Auflösung von
-Namenskollisionen sowie eine Warteschlange für zusätzliche Dateien können
-sinnvoll sein. Beides gehört derzeit nicht zum Umsetzungsumfang.
-
 ## Belegdaten
 
 - Den Vergleich der Feldregeln auf weitere Layouts freigegebener Rechnungen
@@ -60,12 +54,10 @@ sinnvoll sein. Beides gehört derzeit nicht zum Umsetzungsumfang.
 - XML als zweiten Export desselben Ergebnisses ergänzen. Frei gewählte Feldnamen
   als Attribut oder Inhalt eines festen Elements abbilden, Positionen wiederholen
   und fehlende von absichtlich leeren Werten unterscheiden. Sonderzeichen über
-  den XML-Serializer behandeln. Für CSV eine ausdrücklich ausgewählte Tabelle
-  über den Stapel exportieren, etwa alle Rechnungspositionen.
-- Dieselbe Maske auf gescannte und gemischte PDFs anwenden. OCR-Fundstellen in
-  denselben Seitenraum überführen, Herkunft sichtbar machen und Konflikte
-  zwischen OCR und eingebettetem Text zur Prüfung melden. Weitere strukturierte
-  Eingabeformate danach ergänzen.
+  den XML-Serializer behandeln.
+- Bei gemischten Beleg-PDFs OCR-Fundstellen und eingebetteten Text zusammenführen,
+  die Herkunft sichtbar machen und Konflikte zur Prüfung melden. Weitere
+  strukturierte Eingabeformate danach ergänzen.
 
 ## Weitere offene Produktarbeit
 

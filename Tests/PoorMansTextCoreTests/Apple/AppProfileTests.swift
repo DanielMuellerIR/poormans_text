@@ -11,12 +11,12 @@ final class AppProfileTests: XCTestCase {
     private var defaults: UserDefaults!
     private var suite: String!
     private var store: ConversionProfileStore { .init(directory: root.appendingPathComponent("profiles")) }
-    override func setUpWithError() throws {
+    @MainActor override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("AppProfiles-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         suite = "AppProfiles-\(UUID())"; defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     }
-    override func tearDownWithError() throws {
+    @MainActor override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suite); try FileManager.default.removeItem(at: root)
     }
     private func model() -> AppModel { .init(defaults: defaults, profileStore: store) }

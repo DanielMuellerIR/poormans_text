@@ -17,7 +17,7 @@ public enum ReceiptEditorProtocol {
     private static let maximumResponseBytes = 16 * 1_024 * 1_024
 
     private enum Action: String, Decodable {
-        case inspect, previewPage, evaluate, export, loadMask, saveMask
+        case inspect, previewPage, evaluate, export, loadMask, saveMask, evaluateBatch, suggestMask
     }
 
     private struct Request: Decodable {
@@ -28,6 +28,9 @@ public enum ReceiptEditorProtocol {
         let sourceIdentity: ReceiptEditorSourceIdentity?
         let mask: ReceiptMask?
         let corrections: [String: String]?
+        let candidateSelections: [String: Int]?
+        let sources: [String]?
+        let maskPaths: [String]?
     }
 
     private struct Field: Encodable {
@@ -36,6 +39,7 @@ public enum ReceiptEditorProtocol {
         let status: ReceiptValueStatus
         let sources: [ReceiptEvidence]
         let diagnostic: String?
+        let selectedSource: Int?
 
         init(_ value: ReceiptValue) {
             id = value.id
@@ -43,6 +47,7 @@ public enum ReceiptEditorProtocol {
             status = value.status
             sources = value.sources
             diagnostic = value.diagnostic
+            selectedSource = value.selectedSource
         }
     }
 
@@ -65,6 +70,8 @@ public enum ReceiptEditorProtocol {
         var fields: [Field]?
         var result: ReceiptResult?
         var evaluationError: String?
+        var batchEvaluation: ReceiptBatchEvaluation?
+        var maskSuggestion: ReceiptMaskSuggestion?
 
         mutating func setWords(_ words: [ReceiptWord]) {
             self.words = words.prefix(ReceiptEditorProtocol.wordLimit).map { Word(rectangle: $0.rectangle) }
@@ -115,6 +122,26 @@ public enum ReceiptEditorProtocol {
 
     private static func execute(_ request: Request) throws -> Response {
         switch request.action {
+        case .evaluateBatch:
+            let sources = request.sources ?? []
+            guard sources.count <= ReceiptBatch.maximumTestDocuments else {
+                throw ReceiptError.invalidDocument("Select at most 50 receipt test PDFs.")
+            }
+            let evaluation = try ReceiptBatch.evaluate(
+                inputs: sources.map { try url($0) }, mask: mask(request),
+                cancellation: ConversionExecution.current?.cancellation ?? ConversionCancellationToken())
+            return Response(batchEvaluation: evaluation)
+        case .suggestMask:
+            let paths = request.maskPaths ?? []
+            guard paths.count <= ReceiptBatch.maximumCandidateMasks else {
+                throw ReceiptError.invalidMask("Select at most 50 saved masks.")
+            }
+            let document = try EditorReceiptPDF.read(
+                at: url(request.source), expectedIdentity: request.sourceIdentity
+            ).document
+            return Response(
+                maskSuggestion: try ReceiptBatch.suggestMask(
+                    for: document, candidates: paths.map { try url($0) }))
         case .loadMask:
             return Response(mask: try ReceiptMask.load(from: url(request.path)))
         case .saveMask:
@@ -169,6 +196,12 @@ public enum ReceiptEditorProtocol {
     private static func evaluate(_ request: Request, index: ReceiptExtractor.Prepared) throws -> ReceiptResult
     {
         var result = try index.evaluate(mask(request))
+        for (key, index) in request.candidateSelections ?? [:] {
+            guard let id = UUID(uuidString: key), index >= 0 else {
+                throw ReceiptError.invalidMask("A candidate selection references an invalid field or source.")
+            }
+            result.selectCandidate(field: id, index: index)
+        }
         for (key, value) in request.corrections ?? [:] {
             guard let id = UUID(uuidString: key) else {
                 throw ReceiptError.invalidMask("A correction references an invalid field identifier.")

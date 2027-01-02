@@ -30,7 +30,6 @@ internal sealed record ConversionPreferences
     internal ConversionPreferences Merge(ConversionPreferences previous, ConversionPreferences current) =>
         this with
         {
-            Destination = Destination != previous.Destination ? Destination : current.Destination,
             Spreadsheet = Spreadsheet != previous.Spreadsheet ? Spreadsheet : current.Spreadsheet,
             DocxChanges = DocxChanges != previous.DocxChanges ? DocxChanges : current.DocxChanges,
             ImageOcr = ImageOcr != previous.ImageOcr ? ImageOcr : current.ImageOcr,
@@ -94,7 +93,7 @@ internal sealed record ConversionPreferences
         if (!profileOperation)
         {
             yield return "--jobs";
-            yield return Math.Clamp(Jobs, 1, 4).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            yield return Jobs == 0 ? "auto" : Math.Clamp(Jobs, 1, 4).ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         if (selection != null)
             foreach (var argument in selection.Arguments())
@@ -149,10 +148,12 @@ internal sealed record Preferences
     public bool AutomaticUpdates { get; set; } = true;
     public DateTimeOffset LastUpdateCheckUtc { get; set; }
     public bool OptionsExpanded { get; set; }
+    public bool ReviewBatch { get; set; }
     public ConversionPreferences Conversion { get; set; } = new();
     public string? ProfileName { get; set; }
     public string? ProfileRevision { get; set; }
     public string? PreviousDestination { get; set; }
+    public bool? ProfileHasDestination { get; set; }
 
     internal static Preferences Load()
     {
@@ -169,14 +170,17 @@ internal sealed record Preferences
         if (!File.Exists(FileName) || new FileInfo(FileName).Length > 64 * 1024) return new();
         using var stream = File.Open(FileName, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         var settings = JsonSerializer.Deserialize<Preferences>(stream) ?? new();
+        settings.Conversion ??= new();
         settings.RememberSettings();
         return settings;
     }
 
     private void RememberSettings() => saved = this with { saved = null, Conversion = Conversion with { } };
 
-    private (string? Name, string? Revision, string? Destination) Profile =>
-        (ProfileName, ProfileRevision, PreviousDestination);
+    private bool BoundDestination => ProfileName != null && (ProfileHasDestination ?? PreviousDestination != null);
+    private string? NormalDestination => BoundDestination ? PreviousDestination : Conversion.Destination;
+    private (string? Name, string? Revision, bool BoundDestination) Profile =>
+        (ProfileName, ProfileRevision, BoundDestination);
 
     private static FileStream LockSettings()
     {
@@ -194,12 +198,21 @@ internal sealed record Preferences
         using var guard = LockSettings();
         var current = ReadForWrite();
         var previous = saved ?? new Preferences();
-        var profile = Profile != previous.Profile ? Profile : current.Profile;
-        // Ein Profilwechsel speichert die zugehörigen Optionen und den
-        // Zielordner zusammen. Einzeländerungen am selben Profil sind unabhängig.
-        var conversion = Profile != previous.Profile ? Conversion
-            : current.Profile != previous.Profile ? current.Conversion
+        bool profileChanged = Profile != previous.Profile;
+        bool sameProfile = current.Profile == previous.Profile;
+        var source = profileChanged ? this : current;
+        var profile = source.Profile;
+        var conversion = profileChanged ? Conversion
+            : !sameProfile ? current.Conversion
             : Conversion.Merge(previous.Conversion, current.Conversion);
+        // Die normale Zielwahl lebt bei einem gebundenen Profil im
+        // Rücksprungordner. Die temporäre Überschreibung gehört zur Bindung.
+        string? normalDestination = NormalDestination != previous.NormalDestination
+            ? NormalDestination : current.NormalDestination;
+        string? destination = profile.BoundDestination
+            ? !profileChanged && sameProfile && Conversion.Destination != previous.Conversion.Destination
+                ? Conversion.Destination : source.Conversion.Destination
+            : normalDestination;
         int jobs = Conversion.Jobs != previous.Conversion.Jobs ? Conversion.Jobs : current.Conversion.Jobs;
         WriteSettings(current with
         {
@@ -208,17 +221,32 @@ internal sealed record Preferences
             Language = Language != previous.Language ? Language : current.Language,
             Appearance = Appearance != previous.Appearance ? Appearance : current.Appearance,
             OptionsExpanded = OptionsExpanded != previous.OptionsExpanded ? OptionsExpanded : current.OptionsExpanded,
+            ReviewBatch = ReviewBatch != previous.ReviewBatch ? ReviewBatch : current.ReviewBatch,
             ProfileName = profile.Name,
             ProfileRevision = profile.Revision,
-            PreviousDestination = profile.Destination,
-            Conversion = conversion with { Jobs = jobs },
+            ProfileHasDestination = profile.BoundDestination,
+            PreviousDestination = profile.BoundDestination ? normalDestination : null,
+            Conversion = conversion with { Destination = destination, Jobs = jobs },
         });
         RememberSettings();
     }
 
-    internal bool ReserveUpdateCheck(bool automatic, DateTimeOffset now)
+    internal bool ReserveUpdateCheck(bool automatic, Func<DateTimeOffset>? clock = null)
+    {
+        try { return ReserveUpdateCheckCore(automatic, clock); }
+        catch (Exception error) when (!automatic && error is (IOException or UnauthorizedAccessException))
+        {
+            // Der manuelle Abruf bleibt möglich, auch wenn der lokale
+            // Zeitstempel gerade nicht geschrieben werden kann.
+            System.Diagnostics.Trace.TraceWarning(error.Message);
+            return true;
+        }
+    }
+
+    private bool ReserveUpdateCheckCore(bool automatic, Func<DateTimeOffset>? clock)
     {
         using var guard = LockSettings();
+        var now = clock?.Invoke() ?? DateTimeOffset.UtcNow;
         var current = ReadForWrite();
         bool due = !automatic || current.AutomaticUpdates &&
             (current.LastUpdateCheckUtc > now || now - current.LastUpdateCheckUtc >= TimeSpan.FromDays(1));

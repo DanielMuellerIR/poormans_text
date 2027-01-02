@@ -13,7 +13,7 @@ namespace PoorMansText;
 public sealed partial class MainWindow
 {
     private sealed record SourceRow(int Number, string Title, string Detail, bool Available = true,
-        bool Visible = true, bool VisibilityKnown = true);
+        bool Visible = true, bool VisibilityKnown = true, string? PreviewText = null, string[][]? PreviewCells = null);
 
     private sealed record ContentOverview(int Count, SourceRow[] Rows, HashSet<int> Unavailable,
         int? KnownThrough, JsonElement Identity, bool Limited, string[] Warnings);
@@ -25,8 +25,8 @@ public sealed partial class MainWindow
         var picker = new OpenFileDialog
         {
             Title = T("Select Content", "Inhalte auswählen"),
-            Filter = T("Documents|*.pdf;*.xlsx;*.xlsm;*.xltx;*.xltm;*.ods;*.xls;*.csv;*.tsv;*.pptx;*.pptm;*.potx;*.odp;*.epub|All files|*.*",
-                "Dokumente|*.pdf;*.xlsx;*.xlsm;*.xltx;*.xltm;*.ods;*.xls;*.csv;*.tsv;*.pptx;*.pptm;*.potx;*.odp;*.epub|Alle Dateien|*.*"),
+            Filter = T("Documents|*.pdf;*.xlsx;*.xlsm;*.xltx;*.xltm;*.ods;*.xls;*.pptx;*.pptm;*.potx;*.odp;*.epub|All files|*.*",
+                "Dokumente|*.pdf;*.xlsx;*.xlsm;*.xltx;*.xltm;*.ods;*.xls;*.pptx;*.pptm;*.potx;*.odp;*.epub|Alle Dateien|*.*"),
         };
         if (picker.ShowDialog(this) != true)
             return;
@@ -34,7 +34,7 @@ public sealed partial class MainWindow
         string path = picker.FileName;
         var (overviewOption, selectionOption) = ConversionInput.OverviewOptions(path);
         var body = new DockPanel { Margin = new Thickness(20) };
-        var dialog = Dialog(T("Select Content", "Inhalte auswählen"), 680, 640, body);
+        var dialog = Dialog(T("Select Content", "Inhalte auswählen"), 760, 640, body);
         AutomationProperties.SetAutomationId(dialog, "selectionWindow");
         dialog.Background = DialogAppearance.Background;
         dialog.MinWidth = 560;
@@ -63,6 +63,7 @@ public sealed partial class MainWindow
         bool syncing = false;
         bool working = false;
         CancellationTokenSource? read = null;
+        CancellationTokenSource? previewRead = null;
         var checks = new List<(int Number, CheckBox Check)>();
         var status = Text("", size: 12);
         status.Foreground = DialogAppearance.Secondary;
@@ -88,7 +89,97 @@ public sealed partial class MainWindow
         };
         KeyboardNavigation.SetTabIndex(contentScroll, 0);
         KeyboardNavigation.SetTabNavigation(contentScroll, KeyboardNavigationMode.Local);
-        body.Children.Add(contentScroll);
+        var gallery = new Grid();
+        gallery.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        gallery.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+        gallery.Children.Add(contentScroll);
+        var preview = new DockPanel { Margin = new Thickness(12, 0, 0, 0) };
+        var previewTitle = Text(T("Preview", "Vorschau"), weight: FontWeights.SemiBold);
+        DockPanel.SetDock(previewTitle, Dock.Top);
+        preview.Children.Add(previewTitle);
+        var previewText = Text(T("Choose a preview next to a source item.", "Öffne die Vorschau neben einem Eintrag."),
+            Appearance.SecondaryKey);
+        previewText.Margin = new Thickness(0, 8, 0, 8);
+        AutomationProperties.SetAutomationId(previewText, "selectionPreviewText");
+        AutomationProperties.SetLiveSetting(previewText, AutomationLiveSetting.Polite);
+        DockPanel.SetDock(previewText, Dock.Top);
+        preview.Children.Add(previewText);
+        var previewImage = new Image { Stretch = System.Windows.Media.Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Top };
+        AutomationProperties.SetAutomationId(previewImage, "selectionPreviewImage");
+        var previewBody = new Grid();
+        previewBody.Children.Add(previewImage);
+        var previewCells = new Grid { VerticalAlignment = VerticalAlignment.Top };
+        previewBody.Children.Add(previewCells);
+        preview.Children.Add(previewBody);
+        Grid.SetColumn(preview, 1);
+        gallery.Children.Add(preview);
+        body.Children.Add(gallery);
+
+        async Task PreviewRowAsync(SourceRow row)
+        {
+            previewRead?.Cancel();
+            previewImage.Source = null;
+            previewCells.Children.Clear();
+            previewCells.RowDefinitions.Clear();
+            previewCells.ColumnDefinitions.Clear();
+            previewTitle.Text = row.Title;
+            if (overviewOption != "--list-pages")
+            {
+                Announce(previewText, row.PreviewText ?? row.Detail);
+                if (row.PreviewCells is not { Length: > 0 } cells)
+                    return;
+                int width = cells.Max(row => row.Length);
+                for (int column = 0; column < width; column++)
+                    previewCells.ColumnDefinitions.Add(new ColumnDefinition());
+                for (int line = 0; line < cells.Length; line++)
+                {
+                    previewCells.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    for (int column = 0; column < cells[line].Length; column++)
+                    {
+                        var cell = new Border
+                        {
+                            BorderBrush = DialogAppearance.Border, BorderThickness = new Thickness(0, 0, 1, 1),
+                            Background = DialogAppearance.Field, Padding = new Thickness(5),
+                            Child = Text(cells[line][column], size: 12),
+                        };
+                        Grid.SetRow(cell, line);
+                        Grid.SetColumn(cell, column);
+                        previewCells.Children.Add(cell);
+                    }
+                }
+                return;
+            }
+            if (overview?.Identity is not { ValueKind: JsonValueKind.Object } identity
+                || identity.String("sha256") is not { } hash
+                || identity.Field("byteCount") is not { ValueKind: JsonValueKind.Number } bytes
+                || !bytes.TryGetInt64(out long size))
+                return;
+            using var cancellation = new CancellationTokenSource();
+            previewRead = cancellation;
+            Announce(previewText, T("Rendering page…", "Seite wird gerendert…"));
+            try
+            {
+                var raster = await PreviewData.RasterAsync(Cli, path, "page", row.Number, hash, size, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (raster == null)
+                    throw new InvalidDataException(T("The selected page could not be verified and displayed.",
+                        "Die gewählte Seite konnte nicht verifiziert und angezeigt werden."));
+                previewImage.Source = PreviewData.Decode(raster);
+                AutomationProperties.SetName(previewImage, row.Title);
+                Announce(previewText, "");
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (Exception error) when (IsOperationError(error))
+            {
+                Announce(previewText, DescribeError(error));
+            }
+            finally
+            {
+                if (previewRead == cancellation)
+                    previewRead = null;
+            }
+        }
 
         var positions = Entry("", "selectionPositions", T("Enter source numbers or ranges such as 1,3-5. Ctrl+Shift+S saves the selection as a profile.",
             "Gib Quellnummern oder Bereiche wie 1,3-5 ein. Strg+Umschalt+S speichert die Auswahl als Profil."));
@@ -122,6 +213,32 @@ public sealed partial class MainWindow
             "Wählt die im Dokument als sichtbar markierten Blätter aus.")));
         if (spreadsheets)
             selections.Children.Add(visible);
+        void SelectMatching(Func<int, bool> predicate)
+        {
+            if (overview is not { } current)
+                return;
+            int through = current.KnownThrough ?? current.Count;
+            positions.Text = EncodePositions(Enumerable.Range(1, through)
+                .Where(number => !current.Unavailable.Contains(number) && predicate(number)));
+        }
+        var invert = ActionButton(T("Invert", "Umkehren"), () =>
+        {
+            if (overview == null || ParsePositions(positions.Text, overview.Count, overview.Unavailable,
+                    overview.KnownThrough) is not { } current)
+                return;
+            SelectMatching(number => !current.Contains(number));
+        }, "selectionInvert", T("Selects all available items that are currently unchecked.",
+            "Wählt alle verfügbaren Einträge, die zurzeit abgewählt sind."));
+        var even = ActionButton(T("Even", "Gerade"), () => SelectMatching(number => number % 2 == 0),
+            "selectionEven", T("Selects even source numbers.", "Wählt gerade Quellnummern aus."));
+        var odd = ActionButton(T("Odd", "Ungerade"), () => SelectMatching(number => number % 2 == 1),
+            "selectionOdd", T("Selects odd source numbers.", "Wählt ungerade Quellnummern aus."));
+        foreach (var button in new[] { invert, even, odd })
+        {
+            DialogAppearance.Compact(button);
+            button.Margin = new Thickness(0, 0, 8, 4);
+            selections.Children.Add(button);
+        }
         AddSpaced(more, selections, 10);
         if (spreadsheets)
         {
@@ -209,6 +326,11 @@ public sealed partial class MainWindow
         {
             if (working)
                 return;
+            previewRead?.Cancel();
+            previewImage.Source = null;
+            previewCells.Children.Clear();
+            previewTitle.Text = T("Preview", "Vorschau");
+            Announce(previewText, T("Choose a preview next to a source item.", "Öffne die Vorschau neben einem Eintrag."));
             overview = null;
             selection = null;
             rows.Children.Clear();
@@ -269,10 +391,19 @@ public sealed partial class MainWindow
                     check.Checked += Toggle;
                     check.Unchecked += Toggle;
                     checks.Add((row.Number, check));
+                    var rowBody = new DockPanel();
+                    var show = DialogAppearance.Compact(AsyncButton(T("Preview", "Vorschau"), () => PreviewRowAsync(row),
+                        $"selectionPreview{row.Number}", T($"Preview {row.Title}", $"Vorschau für {row.Title}")));
+                    show.IsEnabled = row.Available;
+                    show.VerticalAlignment = VerticalAlignment.Top;
+                    show.Margin = new Thickness(6, 0, 0, 0);
+                    DockPanel.SetDock(show, Dock.Right);
+                    rowBody.Children.Add(show);
+                    rowBody.Children.Add(check);
                     var item = new Border
                     {
                         Background = DialogAppearance.SelectionRow, CornerRadius = new CornerRadius(6),
-                        Child = check, Padding = new Thickness(8),
+                        Child = rowBody, Padding = new Thickness(8),
                     };
                     AddSpaced(rows, item, 4);
                 }
@@ -345,7 +476,11 @@ public sealed partial class MainWindow
             }
         }
         save.Click += async (_, _) => await SaveSelectionAsync();
-        dialog.Closed += (_, _) => read?.Cancel();
+        dialog.Closed += (_, _) =>
+        {
+            read?.Cancel();
+            previewRead?.Cancel();
+        };
         dialog.Loaded += async (_, _) =>
         {
             await ReadOverviewAsync();
@@ -435,6 +570,10 @@ public sealed partial class MainWindow
                         labels.GetValueOrDefault(number, number.ToString(CultureInfo.InvariantCulture)))).ToArray();
                 return new ContentOverview(count, rows, unavailable, null, pdf.Field("sourceIdentity"), count > rows.Length, warnings);
             case "--list-sheets":
+                var previews = data.Array("previews").GroupBy(item => item.Number("sheetIndex"))
+                    .ToDictionary(items => items.Key, items => items.First().Array("rows").Take(4)
+                        .Select(line => line.ValueKind == JsonValueKind.Array
+                            ? line.EnumerateArray().Take(4).Select(cell => cell.AsString() ?? "").ToArray() : []).ToArray());
                 rows = data.Array("sheets").Select(sheet =>
                 {
                     var number = sheet.Number("index");
@@ -448,7 +587,7 @@ public sealed partial class MainWindow
                     if (!available)
                         detail += " · " + T("Unavailable sheet type", "Nicht lesbare Blattart");
                     return new SourceRow(number, $"{number} · {sheet.String("name")}", detail, available,
-                        visibility == "visible", visibility != "unknown");
+                        visibility == "visible", visibility != "unknown", PreviewCells: previews.GetValueOrDefault(number));
                 }).ToArray();
                 count = rows.Length;
                 limited = false;
@@ -457,8 +596,11 @@ public sealed partial class MainWindow
                 rows = data.Array("slides").Select(slide =>
                 {
                     var number = slide.Number("number");
+                    string body = string.Join(Environment.NewLine, slide.Array("bodyPreview").Take(3)
+                        .Select(line => line.AsString()).OfType<string>());
                     return new SourceRow(number, $"{number} · {slide.String("title") ?? T("Untitled slide", "Folie ohne Titel")}",
-                        slide.IsTrue("hasNotes") ? T("Notes container present (may be empty)", "Notizcontainer vorhanden (kann leer sein)") : "");
+                        slide.IsTrue("hasNotes") ? T("Notes container present (may be empty)", "Notizcontainer vorhanden (kann leer sein)") : "",
+                        PreviewText: body.Length > 0 ? body : null);
                 }).ToArray();
                 count = data.Number("slideCount");
                 limited = data.IsTrue("slidesTruncated");
@@ -470,7 +612,8 @@ public sealed partial class MainWindow
                     var number = chapter.Number("number");
                     var path = chapter.String("path") ?? "";
                     var title = chapter.String("title") ?? path;
-                    var links = string.Join(" · ", navigation[number].Select(entry => entry.String("title")
+                    var links = string.Join(Environment.NewLine, navigation[number].Select(entry =>
+                        new string(' ', Math.Clamp(entry.Number("depth"), 0, 8) * 2) + entry.String("title")
                         + (entry.String("fragment") is { } fragment ? $" #{fragment}" : "")));
                     string detail = T(chapter.IsTrue("isLinear") ? "Primary content" : "Supplementary content",
                         chapter.IsTrue("isLinear") ? "Primärer Inhalt" : "Ergänzender Inhalt") + " · " + path;

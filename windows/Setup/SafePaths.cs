@@ -13,6 +13,10 @@ internal static class SafePaths
 {
     private sealed class UnsafePathException(string message) : IOException(message) { }
 
+    internal sealed class ReadOnlyExecutableException(string path) : IOException(
+        T("Clear the read-only attribute of the program file before retrying: ",
+          "Entfernen Sie vor dem erneuten Versuch den Schreibschutz der Programmdatei: ") + path) { }
+
     internal static string Child(string root, string relative)
     {
         if (relative.Split('/').Any(part => !SafeName(part)))
@@ -84,7 +88,15 @@ internal static class SafePaths
         var handle = CreateFileW(path, GenericRead | GenericWrite | Delete, 0, IntPtr.Zero,
             OpenExisting, FileOpenReparsePoint | FileBackupSemantics, IntPtr.Zero);
         if (!handle.IsInvalid)
+        {
+            if (GetFileInformationByHandleEx(handle, FileAttributeTagInfo, out TagInformation info, 8)
+                && IsReadOnlyFile((FileAttributes)info.Attributes))
+            {
+                handle.Dispose();
+                throw new ReadOnlyExecutableException(path);
+            }
             return handle;
+        }
         int error = Marshal.GetLastWin32Error();
         handle.Dispose();
         if (error is 2 or 3)
@@ -93,14 +105,20 @@ internal static class SafePaths
         {
             // Der Schreibzugriff auf einen Ordner kann bereits beim Öffnen
             // scheitern. Die Attributabfrage folgt dem letzten Verweis nicht.
-            changed = (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0;
+            var attributes = File.GetAttributes(path);
+            changed = (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0;
             if (changed) return null;
+            if (IsReadOnlyFile(attributes)) throw new ReadOnlyExecutableException(path);
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         throw new IOException("Cannot reserve the program file: " + path,
             new System.ComponentModel.Win32Exception(error));
     }
+
+    private static bool IsReadOnlyFile(FileAttributes attributes) =>
+        (attributes & (FileAttributes.ReadOnly | FileAttributes.Directory | FileAttributes.ReparsePoint)) ==
+        FileAttributes.ReadOnly;
 
     internal static Removal RemoveOwnedFile(string path, string expected, Action? afterMark = null)
     {

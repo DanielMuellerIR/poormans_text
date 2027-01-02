@@ -37,6 +37,7 @@ struct State {
     sources: Vec<PathBuf>,
     mask: Option<(Mask, PathBuf)>,
     destination: Option<PathBuf>,
+    csv_destination: Option<PathBuf>,
     items: HashMap<PathBuf, Item>,
     active: Option<JobHandle>,
     cancelling: bool,
@@ -52,6 +53,7 @@ struct Batch {
     mask: gtk::Label,
     list: gtk::Box,
     destination: gtk::Label,
+    format: gtk::DropDown,
     folder: gtk::Button,
     beside: gtk::Button,
     status: gtk::Label,
@@ -103,11 +105,24 @@ pub(super) fn open(
     listing.set_hscrollbar_policy(gtk::PolicyType::Never);
     outer.append(&listing);
 
-    section(&outer, tr("JSON-Ziel", "JSON destination"));
+    section(&outer, tr("Ausgabe", "Output"));
+    let format = gtk::DropDown::from_strings(&[
+        tr("Eine JSON-Datei je Beleg", "One JSON file per receipt"),
+        tr(
+            "Eine CSV-Tabelle für den Stapel",
+            "One CSV table for the batch",
+        ),
+    ]);
+    format.set_halign(gtk::Align::Start);
+    format.set_tooltip_text(Some(tr(
+        "CSV fasst die Felder aller Belege in einer Tabelle zusammen.",
+        "CSV combines the fields from all receipts into one table.",
+    )));
+    outer.append(&format);
     let folder = gtk::Button::with_label(tr("Ordner wählen…", "Choose folder…"));
     folder.set_tooltip_text(Some(tr(
-        "Speichert alle JSON-Dateien in einem gemeinsamen Ordner.",
-        "Saves all JSON files in one shared folder.",
+        "Wählt einen Ordner für JSON-Dateien oder einen Dateinamen für CSV.",
+        "Chooses a folder for JSON files or a filename for CSV.",
     )));
     let beside = gtk::Button::with_label(tr("Neben PDFs speichern", "Save beside PDFs"));
     beside.set_tooltip_text(Some(tr(
@@ -133,8 +148,8 @@ pub(super) fn open(
     )));
     let run = gtk::Button::with_label(tr("Maske anwenden", "Apply mask"));
     run.set_tooltip_text(Some(tr(
-        "Wendet die Maske an und schreibt je Beleg eine JSON-Datei. Vorhandene Dateien werden geschützt.",
-        "Applies the mask and writes one JSON file per receipt. Existing files are protected.",
+        "Wendet die Maske an und exportiert die gewählte Ausgabe. Vorhandene Dateien werden geschützt.",
+        "Applies the mask and writes the selected output. Existing files are protected.",
     )));
     run.add_css_class("suggested-action");
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -156,6 +171,7 @@ pub(super) fn open(
         mask: mask_label,
         list,
         destination,
+        format,
         folder,
         beside,
         status,
@@ -205,28 +221,41 @@ impl Batch {
                 },
             );
         });
+        let weak = Rc::downgrade(self);
+        self.format.connect_selected_notify(move |_| {
+            if let Some(batch) = weak.upgrade() {
+                batch.reset();
+            }
+        });
         clicked(&self.folder, self, |batch| {
             let Some(window) = batch.window.upgrade() else {
                 return;
             };
+            let csv = batch.format.selected() == 1;
+            let (title, mode) = if csv {
+                (tr("CSV-Datei benennen", "Name CSV file"), FileMode::SaveCsv)
+            } else {
+                (
+                    tr("JSON-Zielordner wählen", "Choose JSON destination folder"),
+                    FileMode::Folder,
+                )
+            };
             let weak = Rc::downgrade(batch);
-            choose_file(
-                &window,
-                tr("JSON-Zielordner wählen", "Choose JSON destination folder"),
-                FileMode::Folder,
-                move |result| {
-                    let Some(batch) = weak.upgrade() else {
-                        return;
-                    };
-                    match result.and_then(|path| {
-                        path_text(&path)?;
-                        Ok(path)
-                    }) {
-                        Ok(path) => batch.change_destination(Some(path)),
-                        Err(error) => batch.status.set_text(&error),
+            choose_file(&window, title, mode, move |result| {
+                let Some(batch) = weak.upgrade() else { return };
+                match result.and_then(|path| {
+                    path_text(&path)?;
+                    Ok(path)
+                }) {
+                    Ok(path) if csv && batch.editable() => {
+                        batch.state.borrow_mut().csv_destination = Some(path);
+                        batch.reset();
                     }
-                },
-            );
+                    Ok(path) if !csv => batch.change_destination(Some(path)),
+                    Ok(_) => {}
+                    Err(error) => batch.status.set_text(&error),
+                }
+            });
         });
         clicked(&self.beside, self, |batch| batch.change_destination(None));
         clicked(&self.cancel, self, |batch| batch.cancel());
@@ -327,12 +356,15 @@ impl Batch {
             if state.sources.is_empty() {
                 return;
             }
-            batch_job(
-                &self.bridge,
-                mask,
-                &state.sources,
-                state.destination.as_deref(),
-            )
+            let destination = if self.format.selected() == 1 {
+                let Some(path) = state.csv_destination.as_deref() else {
+                    return;
+                };
+                BatchDestination::Csv(path)
+            } else {
+                BatchDestination::Json(state.destination.as_deref())
+            };
+            batch_job(&self.bridge, mask, &state.sources, destination)
         };
         let job = match job {
             Ok(job) => job,
@@ -419,7 +451,12 @@ impl Batch {
             }
         };
         let mut state = self.state.borrow_mut();
+        let mut csv_written = None;
         if let Some(response) = response {
+            csv_written = response
+                .get("output")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             cancelled |= response.get("cancelled").and_then(Value::as_bool) == Some(true);
             match decode::<Vec<Item>>(&response, "items") {
                 Ok(items) => {
@@ -459,6 +496,8 @@ impl Batch {
                 "{count}/{total} · {}",
                 tr("Stapel abgebrochen", "Batch cancelled")
             )
+        } else if let Some(path) = csv_written {
+            format!("{} · {path}", tr("CSV exportiert", "CSV exported"))
         } else {
             format!("{count}/{total} {}", tr("verarbeitet", "processed"))
         });
@@ -469,26 +508,47 @@ impl Batch {
         let idle = !state.closing && state.active.is_none();
         self.choose.set_sensitive(idle);
         self.add.set_sensitive(idle);
+        let csv = self.format.selected() == 1;
+        self.format.set_sensitive(idle);
         self.folder.set_sensitive(idle);
+        self.folder.set_label(if csv {
+            tr("CSV-Datei wählen…", "Choose CSV file…")
+        } else {
+            tr("Ordner wählen…", "Choose folder…")
+        });
+        self.beside.set_visible(!csv);
         self.beside
             .set_sensitive(idle && state.destination.is_some());
         self.cancel
             .set_sensitive(state.active.is_some() && !state.cancelling);
-        self.run
-            .set_sensitive(idle && state.mask.is_some() && !state.sources.is_empty());
+        self.run.set_sensitive(
+            idle && state.mask.is_some()
+                && !state.sources.is_empty()
+                && (!csv || state.csv_destination.is_some()),
+        );
         self.mask.set_text(&state.mask.as_ref().map_or_else(
             || tr("Keine Maske gewählt", "No mask selected").into(),
             |(_, path)| file_name(path),
         ));
         self.mask
             .set_tooltip_text(state.mask.as_ref().and_then(|(_, path)| path.to_str()));
+        let destination = if csv {
+            &state.csv_destination
+        } else {
+            &state.destination
+        };
+        self.destination.set_text(&destination.as_ref().map_or_else(
+            || {
+                if csv {
+                    tr("Keine CSV-Datei gewählt", "No CSV file selected").into()
+                } else {
+                    tr("Neben jeder PDF-Datei", "Beside each PDF").into()
+                }
+            },
+            |path| path.display().to_string(),
+        ));
         self.destination
-            .set_text(&state.destination.as_ref().map_or_else(
-                || tr("Neben jeder PDF-Datei", "Beside each PDF").into(),
-                |path| path.display().to_string(),
-            ));
-        self.destination
-            .set_tooltip_text(state.destination.as_ref().and_then(|path| path.to_str()));
+            .set_tooltip_text(destination.as_ref().and_then(|path| path.to_str()));
         clear(&self.list);
         if state.sources.is_empty() {
             let hint = label(tr(
@@ -531,7 +591,10 @@ impl Batch {
             {
                 let show = icon(
                     "folder-open-symbolic",
-                    tr("JSON im Dateimanager zeigen", "Show JSON in file manager"),
+                    tr(
+                        "Ausgabe im Dateimanager zeigen",
+                        "Show output in file manager",
+                    ),
                 );
                 let output = output.clone();
                 clicked(&show, self, move |batch| {

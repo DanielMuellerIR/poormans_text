@@ -25,6 +25,7 @@ public enum RichTextClipboard {
     /// auf eine möglicherweise unvollständige Darstellung zurück.
     public struct Source: Sendable, Equatable {
         public enum Kind: Sendable, Equatable {
+            case plainText
             case flatRTFD
             case rtf
             case html
@@ -47,8 +48,9 @@ public enum RichTextClipboard {
         }
 
         @MainActor
-        public static func read(from pasteboard: NSPasteboard, includingImages: Bool = true) throws -> Source
-        {
+        public static func read(
+            from pasteboard: NSPasteboard, includingImages: Bool = true, includingPlainText: Bool = false
+        ) throws -> Source {
             let change = pasteboard.changeCount
             let types = pasteboard.types ?? []
             guard !types.isEmpty else { throw ClipboardError.emptyClipboard }
@@ -81,13 +83,24 @@ public enum RichTextClipboard {
                     return Source(kind: .image(format), data: data)
                 }
             }
-            if types.contains(.string) { throw ClipboardError.plainTextOnly }
+            if types.contains(.string) {
+                guard includingPlainText, !types.contains(.fileURL) else {
+                    throw ClipboardError.plainTextOnly
+                }
+                guard let text = pasteboard.string(forType: .string), !text.isEmpty,
+                    !text.utf8.contains(0)
+                else { throw ClipboardError.emptyClipboard }
+                guard text.utf8.count <= maximumSourceBytes else { throw ClipboardError.tooLarge }
+                guard pasteboard.changeCount == change else { throw ClipboardError.changedDuringRead }
+                return Source(kind: .plainText, data: Data(text.utf8))
+            }
             throw includingImages ? ClipboardError.noSupportedContent : ClipboardError.noRichText
         }
 
         /// Lesbarer Name mit der zum Snapshot passenden Dateiendung.
         public var fileName: String {
             switch kind {
+            case .plainText: "Selection.txt"
             case .flatRTFD: "Selection.rtfd"
             case .rtf: "Selection.rtf"
             case .html: "Selection.html"
@@ -156,7 +169,7 @@ public enum RichTextClipboard {
 
         let inputURL = workDirectory.appendingPathComponent(source.fileName)
         switch source.kind {
-        case .rtf, .html, .image:
+        case .plainText, .rtf, .html, .image:
             try source.data.write(to: inputURL)
         case .flatRTFD:
             // Flat-RTFD ist ein serialisiertes Paket. AppKit packt es wieder
@@ -174,7 +187,7 @@ public enum RichTextClipboard {
             try wrapper.write(to: inputURL, options: [], originalContentsURL: nil)
         }
 
-        let converter = DocumentConverter()
+        let converter = source.kind == .plainText ? DocumentConverter.literalText : DocumentConverter()
         if source.isImage {
             // Nur Bilddaten erlauben: Ein falscher Pasteboard-Typ darf keine
             // andere Dokumentkonvertierung oder externe Werkzeuge auslösen.

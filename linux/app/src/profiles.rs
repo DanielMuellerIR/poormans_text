@@ -1,9 +1,9 @@
-#[cfg(any(test, feature = "ui-self-test"))]
 use crate::model::{FlagOption, ValueOption};
 use crate::{
     Shared, View, bounded_dropdown, dialog_error, label, launch_completed, model::tr,
     reject_remote, row, ticket_current,
 };
+use crate::main_window::TemporaryDirectory;
 use gtk::{gio, glib, prelude::*};
 use pmt_bridge::Bridge;
 use serde_json::Value;
@@ -100,9 +100,9 @@ fn summaries(value: &Value) -> Vec<Summary> {
         .collect()
 }
 
-pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
+pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) -> gtk::Button {
     let menu = gtk::MenuButton::builder()
-        .label(tr("Profile…", "Profiles…"))
+        .label(tr("Profile verwalten…", "Manage profiles…"))
         .build();
     let popup = gtk::Popover::new();
     let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
@@ -129,7 +129,11 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
     content.append(&refresh);
     let selector = gtk::DropDown::from_strings(&[tr("Ohne Profil", "No profile")]);
     bounded_dropdown(&selector);
-    content.append(&selector);
+    let profile_label = label(tr("Profil", "Profile"));
+    profile_label.set_mnemonic_widget(Some(&selector));
+    selector.set_hexpand(true);
+    view.profile_row.append(&profile_label);
+    view.profile_row.append(&selector);
     let local = gtk::CheckButton::with_label(tr(
         "Lokale Ziele für diese Profilaktion ausdrücklich erlauben",
         "Explicitly allow local targets for this profile action",
@@ -170,10 +174,17 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
         .column_spacing(8)
         .row_spacing(8)
         .build();
+    let compare = gtk::Button::with_label(tr(
+        "Mit manuellen Optionen vergleichen…",
+        "Compare with manual options…",
+    ));
+    let reset = gtk::Button::with_label(tr("Profil deaktivieren", "Deactivate profile"));
+    compare.set_sensitive(false);
+    reset.set_sensitive(false);
     let save = gtk::Button::with_label(tr("Neu speichern", "Save new"));
     let import = gtk::Button::with_label(tr("Importieren…", "Import…"));
     let export = gtk::Button::with_label(tr("Exportieren…", "Export…"));
-    for button in [&save, &import, &export] {
+    for button in [&save, &import, &export, &compare, &reset] {
         actions.append(button);
     }
     content.append(&actions);
@@ -185,7 +196,42 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
         .build();
     popup.set_child(Some(&scroll));
     menu.set_popover(Some(&popup));
-    view.source_controls.append(&menu);
+    view.profile_row.append(&menu);
+    reset.connect_clicked({
+        let selector = selector.clone();
+        move |_| selector.set_selected(0)
+    });
+    compare.connect_clicked({
+        let state = state.clone();
+        let view = view.clone();
+        let popup = popup.clone();
+        let bridge = bridge.clone();
+        move |_| {
+            if state.borrow().is_busy() {
+                return;
+            }
+            let selection = state.borrow().profile.clone();
+            let Some(name) = selection.name.as_ref() else {
+                return;
+            };
+            let mut args = vec!["--show-profile".into(), name.into()];
+            args.extend(selection.store_arguments());
+            if selection.allow_local {
+                args.push("--profile-local".into());
+            }
+            popup.popdown();
+            let compared = view.clone();
+            launch_completed(
+                &state,
+                &view,
+                bridge.start_operation(args),
+                false,
+                Some(Box::new(move |value| {
+                    compare_options(&compared, &value["profile"])
+                })),
+            );
+        }
+    });
     let names = Rc::new(RefCell::new(Vec::<Summary>::new()));
     let updating = Rc::new(Cell::new(false));
     {
@@ -242,6 +288,8 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
                 .checked_sub(1)
                 .and_then(|index| names.borrow().get(index as usize).cloned());
             let next = selected.as_ref().map(|entry| entry.name.clone());
+            compare.set_sensitive(next.is_some());
+            reset.set_sensitive(next.is_some());
             let changed = state.borrow().profile.name != next;
             if changed {
                 let mut s = state.borrow_mut();
@@ -291,6 +339,7 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
             let selector = selector.clone();
             let updating = updating.clone();
             let selected = state.borrow().profile.name.clone();
+            let refreshed = view.clone();
             launch_completed(
                 &state,
                 &view,
@@ -312,6 +361,8 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
                     selector.set_selected(index);
                     updating.set(false);
                     selector.notify("selected");
+                    refreshed.result_tabs.set_current_page(Some(0));
+                    refreshed.status.set_text(tr("Bereit", "Ready"));
                 })),
             );
         });
@@ -349,8 +400,10 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
                     OsString::from(view.destination.text().as_str()),
                 ]);
             }
+            let mut identity_snapshot = None;
             if bind.is_active() {
-                let sources = &state.borrow().sources;
+                let model = state.borrow();
+                let sources = &model.sources;
                 if sources.len() != 1 {
                     view.rejection.set_text(tr(
                         "Für eine Bindung genau eine Quelle wählen.",
@@ -359,6 +412,25 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
                     return;
                 }
                 args.extend(["--profile-source".into(), sources[0].as_os_str().to_owned()]);
+                if selection.name.is_none()
+                    && let Some(binding) = model.selection_binding.as_ref()
+                    && binding.source == sources[0]
+                    && view.controls.value(binding.option).text().trim() == binding.range
+                {
+                    match TemporaryDirectory::new().and_then(|directory| {
+                        let identity = directory.json("identity.json", &binding.identity)?;
+                        Ok((directory, identity))
+                    }) {
+                        Ok((directory, identity)) => {
+                            args.extend(["--expected-source".into(), identity.into_os_string()]);
+                            identity_snapshot = Some(directory);
+                        }
+                        Err(error) => {
+                            view.rejection.set_text(&error);
+                            return;
+                        }
+                    }
+                }
             }
             popup.popdown();
             let operation_bridge = if bind.is_active() {
@@ -371,7 +443,7 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
                 &view,
                 operation_bridge.start_operation(args),
                 false,
-                None,
+                Some(Box::new(move |_| drop(identity_snapshot))),
             );
         });
     }
@@ -442,7 +514,7 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
     if let Some(fixtures) = std::env::var_os("PMT_UI_TEST_PROFILES") {
         let test = TestControls {
             directory,
-            refresh,
+            refresh: refresh.clone(),
             selector,
             name,
             save,
@@ -468,7 +540,246 @@ pub(crate) fn attach(state: &Shared, view: &View, bridge: Rc<Bridge>) {
             glib::ControlFlow::Break
         });
     }
+    refresh
 }
+fn compare_options(view: &View, profile: &Value) {
+    let Some(name) = profile["name"].as_str() else {
+        return;
+    };
+    let options = &profile["options"];
+    let rows = gtk::Grid::builder()
+        .column_spacing(20)
+        .row_spacing(10)
+        .margin_top(16)
+        .margin_bottom(16)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+    for (column, text) in [tr("Option", "Option"), name, tr("Manuell", "Manual")]
+        .into_iter()
+        .enumerate()
+    {
+        let title = label(text);
+        title.add_css_class("heading");
+        rows.attach(&title, column as i32, 0, 1, 1);
+    }
+    let mut line = 1;
+    let mut add = |title: &str, profile: &str, current: &str, apply: Box<dyn Fn()>| {
+        for (column, text) in [title, profile, current].into_iter().enumerate() {
+            let item = label(text);
+            item.set_hexpand(true);
+            item.set_max_width_chars(32);
+            if profile != current {
+                item.add_css_class("heading");
+            }
+            rows.attach(&item, column as i32, line, 1, 1);
+            if column == 2 && profile != current {
+                let button = gtk::Button::with_label(tr("Übernehmen", "Use value"));
+                button.set_tooltip_text(Some(tr(
+                    "Nur diesen Wert in die manuellen Einstellungen übernehmen. Das Profil bleibt unverändert.",
+                    "Copy only this value to the manual settings. The profile remains unchanged.",
+                )));
+                let saved = profile.to_owned();
+                button.connect_clicked(move |button| {
+                    apply();
+                    item.set_text(&saved);
+                    item.remove_css_class("heading");
+                    button.set_sensitive(false);
+                });
+                rows.attach(&button, 3, line, 1, 1);
+                break;
+            }
+        }
+        line += 1;
+    };
+    let on_off = |enabled| {
+        if enabled {
+            tr("Ein", "On")
+        } else {
+            tr("Aus", "Off")
+        }
+    };
+    for (title, key, option, default) in [
+        (
+            tr("Metadaten voranstellen", "Add metadata header"),
+            "frontmatter",
+            FlagOption::Frontmatter,
+            false,
+        ),
+        (
+            tr("Quellzuordnung", "Source mapping"),
+            "sourceMapping",
+            FlagOption::SourceMap,
+            false,
+        ),
+        (
+            tr("Konvertierungsbericht", "Conversion report"),
+            "conversionReport",
+            FlagOption::Report,
+            false,
+        ),
+        (
+            tr(
+                "PDF-Kopf- und Fußzeilen entfernen",
+                "Remove PDF headers and footers",
+            ),
+            "pdfRemoveHeadersFooters",
+            FlagOption::PdfRemoveHeadersFooters,
+            false,
+        ),
+        (
+            tr(
+                "PDF-Silbentrennung aufheben",
+                "Join PDF line breaks in words",
+            ),
+            "pdfDehyphenate",
+            FlagOption::PdfDehyphenate,
+            false,
+        ),
+    ] {
+        add(
+            title,
+            on_off(options[key].as_bool().unwrap_or(default)),
+            on_off(view.controls.flag(option).is_active()),
+            {
+                let flag = view.controls.flag(option).clone();
+                let enabled = options[key].as_bool().unwrap_or(default);
+                Box::new(move || flag.set_active(enabled))
+            },
+        );
+    }
+    let folder = tr("Markdown-Ordner", "Markdown folder");
+    let bundle = options["outputLayout"].as_str() == Some("textbundle");
+    add(
+        tr("Ausgabe", "Output"),
+        if bundle {
+            "TextBundle"
+        } else {
+            folder
+        },
+        if view.controls.flag(FlagOption::TextBundle).is_active() {
+            "TextBundle"
+        } else {
+            folder
+        },
+        {
+            let toggle = view.controls.flag(FlagOption::TextBundle).clone();
+            Box::new(move || toggle.set_active(bundle))
+        },
+    );
+    for (title, option, value) in [
+        (
+            tr("Tabellen", "Tables"),
+            ValueOption::SpreadsheetFormat,
+            if options["spreadsheetRendering"].as_str() == Some("tabSeparated") {
+                "tsv"
+            } else {
+                "table"
+            },
+        ),
+        (
+            tr("PDF-Texterkennung", "PDF text recognition"),
+            ValueOption::PdfOcr,
+            match options["pdfTextRecognition"].as_str() {
+                Some("off") => "off",
+                Some("always") => "always",
+                _ => "auto",
+            },
+        ),
+        (
+            tr("Bild-Texterkennung", "Image text recognition"),
+            ValueOption::ImageOcr,
+            if options["imageTextRecognition"].as_str() == Some("disabled") {
+                "off"
+            } else {
+                "on"
+            },
+        ),
+        (
+            tr("OCR-Methode", "OCR method"),
+            ValueOption::OcrMethod,
+            options["ocrMethod"].as_str().unwrap_or("standard"),
+        ),
+        (
+            tr("PDF-Layout", "PDF layout"),
+            ValueOption::PdfLayout,
+            if options["pdfLayout"].as_str() == Some("legacy") {
+                "legacy"
+            } else {
+                "auto"
+            },
+        ),
+        (
+            tr("DOCX-Änderungen", "DOCX changes"),
+            ValueOption::DocxChanges,
+            options["docxChangeMode"].as_str().unwrap_or("accept"),
+        ),
+        (
+            tr("Sprechernotizen", "Speaker notes"),
+            ValueOption::Notes,
+            if options["presentationIncludeNotes"].as_bool() == Some(false) {
+                "off"
+            } else {
+                "on"
+            },
+        ),
+    ] {
+        let choice = view.controls.choice(option);
+        add(
+            title,
+            &choice.display(value).unwrap_or_else(|| value.into()),
+            &choice
+                .display(choice.selected().unwrap_or_default())
+                .unwrap_or_default(),
+            {
+                let control = choice.clone();
+                let saved = value.to_owned();
+                Box::new(move || {
+                    control.select(&saved);
+                })
+            },
+        );
+    }
+    let languages = options["ocrLanguages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let current_languages = view.controls.value(ValueOption::OcrLanguage).text();
+    let automatic = tr("Automatisch", "Automatic");
+    add(
+        tr("OCR-Sprachen", "OCR languages"),
+        if languages.is_empty() {
+            automatic
+        } else {
+            &languages
+        },
+        if current_languages.is_empty() {
+            automatic
+        } else {
+            &current_languages
+        },
+        {
+            let entry = view.controls.value(ValueOption::OcrLanguage).clone();
+            let saved = languages.clone();
+            Box::new(move || entry.set_text(&saved))
+        },
+    );
+    let content = crate::scroll(&rows, 270);
+    let popup = gtk::Window::builder()
+        .title(tr("Profil vergleichen", "Compare profile"))
+        .transient_for(&view.window)
+        .application(&view.window.application().expect("application window"))
+        .modal(true)
+        .default_width(760)
+        .default_height(530)
+        .child(&content)
+        .build();
+    popup.present();
+}
+
 #[cfg(feature = "ui-self-test")]
 struct TestControls {
     directory: gtk::Entry,

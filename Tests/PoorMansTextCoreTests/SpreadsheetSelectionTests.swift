@@ -175,6 +175,21 @@ final class SpreadsheetSelectionTests: XCTestCase {
         }
     }
 
+    func testSelectionPreviewShowsOnlyBoundedVisibleCellValues() throws {
+        try withFixtures { _, sources in
+            for source in sources {
+                let previews = try read(source).contentSelectionPreviews
+                XCTAssertEqual(previews.map(\.sheetIndex), [1, 2, 3], source.pathExtension)
+                let rows = try XCTUnwrap(previews.first { $0.sheetIndex == 2 }?.rows)
+                XCTAssertEqual(rows.count, 4)
+                XCTAssertTrue(rows.allSatisfy { $0.count <= 4 })
+                XCTAssertEqual(Array(rows[1].prefix(4)), ["2201", "2202", "2203", "2204"])
+                XCTAssertEqual(rows[2][1], source.pathExtension == "xls" ? "2302" : "CachedOutside")
+                XCTAssertFalse(rows.joined().contains { $0.contains("VeryHidden") })
+            }
+        }
+    }
+
     func testODSDefaultAndInheritedTableVisibilityDoNotConflictWithCellStyles() throws {
         let xml = SpreadsheetSelectionFixture.odsXML().replacingOccurrences(of: "<office:automatic-styles>", with: "<office:automatic-styles><style:default-style style:family=\"table-cell\"/><style:default-style style:family=\"table\"><style:table-properties table:display=\"false\"/></style:default-style>")
         XCTAssertEqual(try ODSWorkbookParser.parse(Data(xml.utf8)).summaries.map(\.visibility), [.hidden, .hidden, .hidden])

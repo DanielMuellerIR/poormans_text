@@ -136,7 +136,23 @@ Ergebnisanzeige. Die Bridge startet die CLI über einen privaten, begrenzten
 Auftragskanal. Clipboard-Dateien auf Linux liegen in versiegelten memfds.
 Quelle, Vorschau und Profilbindung verwenden dieselbe private Eingabe.
 Auf macOS übernimmt AppSupport einen begrenzten Clipboard-Snapshot. Die
-Konvertierung erfolgt danach über die normalen Adapter.
+Konvertierung erfolgt danach über die normalen Adapter. Für Klartext
+verwendet die App ausschließlich `DocumentConverter.literalText`. Dieser
+Adapter ist von Verzeichnissuche und automatischer Formaterkennung getrennt.
+
+`BatchPreflight` verwendet dieselbe Zielplanung wie `BatchConverter`.
+Die Vorschau reserviert keinen Pfad. Vor der ersten Ausgabe prüft der
+eigentliche Stapel Quellen und Ziele erneut. Die Desktop-Apps verwalten die
+Warteschlange und die Rückfrage bei Namenskonflikten. Unter macOS wird für
+jeden Auftrag ein eigener Stand von Einstellungen und Profil festgehalten.
+Eine Pause blockiert den Start des nächsten Dokuments. Begonnene Ausgaben
+werden noch vollständig veröffentlicht. Ein Abbruch hebt die Wartebedingung
+auf. Die macOS-App nutzt den Abbruchtoken direkt. Bei der Windows-App
+transportiert die Eingabepipe `P` und `R` für Pause und Fortsetzen, EOF
+bricht weiter ab. Unter Linux gehört die Pipe dem Prozesswächter. Die GTK-App
+übergibt deshalb über `PMT_BATCH_PAUSE_FILE` den Pfad einer Markierungsdatei
+im privaten Arbeitsverzeichnis des Auftrags. Solange sie existiert, wartet
+der Stapel. Das Zeitlimit der Linux-Bridge gilt auch während der Pause.
 
 Die Vorschau zeigt gerendertes Markdown oder den Quelltext und begrenzte
 lokale Assets. Für den Quellenvergleich müssen die Fingerabdrücke von
@@ -151,30 +167,34 @@ arbeitet mit vorhandenen Vorschaupixeln.
 
 Die Extraktion ist ein eigener Produktpfad im gemeinsamen Kern. Eine
 JSON-Maske beschreibt Felder, Seiten und Bereiche in physischen Millimetern
-im ungedrehten PDF-Seitenraum. PDFKit auf macOS und Poppler mit qpdf auf
-Linux liefern eingebettete Wörter und Geometrie. Die Plattformeditoren
+im ungedrehten PDF-Seitenraum. PDFKit unter macOS, der Medienhelfer mit
+PDFium unter Windows und Poppler unter Linux liefern eingebettete Wörter und
+Geometrie. Unter Linux und Windows prüft qpdf zusätzlich die Seitenattribute
+und die Verschlüsselung. Die Plattformeditoren
 übersetzen sichtbare Auswahl und Rotation in dasselbe Maskenmodell.
 
 Maske, erkannte Wörter und manuelle Korrekturen bleiben getrennt. Eine
 Änderung der PDF-Bytes erfordert erneute Überprüfung der betroffenen Datei.
 Im GTK-Editor nimmt ein ausdrückliches Neuladen deren neue Identität auf und
 verwirft die zugehörigen Korrekturen. Maskenentwurf und Korrekturen anderer
-PDFs bleiben erhalten. Die CLI und beide Apps verwenden denselben
-Stapelauftrag. Beleg-JSON wird pro Ergebnis atomar am gewählten Ziel
-veröffentlicht.
+PDFs bleiben erhalten. Die CLI und die Apps verwenden denselben Stapelauftrag.
+Bei bildreinen PDFs liefern Vision oder Tesseract die Wortpositionen für
+die Belegregeln. Beleg-JSON wird pro Ergebnis atomar veröffentlicht. Für einen
+CSV-Stapel entsteht eine einzige Datei über alle lesbaren Belege.
 
 [Maskenformat, Fundstellen und Prüfstatus](RECEIPT-EXTRACTION.md)
 
 ## Prüfen und weiterentwickeln
 
-Die Swift-Suite für gemeinsame Regressionen läuft auf beiden Systemen.
-Apple-spezifische Tests liegen im Unterordner `Apple/` der Core-Tests,
-Linux-spezifische im Linux-Testtarget. Reale Dokumente und unabhängige
+SwiftPM bindet `PoorMansTextPortableTests` auf allen drei Plattformen ein.
+`PoorMansTextCoreTests` wird für macOS und Linux gebaut, der Unterordner
+`Apple/` nur für macOS. Hinzu kommen `PoorMansTextLinuxTests` beziehungsweise
+`PoorMansTextWindowsTests`. Reale Dokumente und unabhängige
 Prüfer belegen Text, Referenzen, Originalbytes und Ausgabelayout.
 GTK-Unit-Tests und Bridge-Integration laufen über `linux/test.sh`, mit
 Xvfb für die GTK-Bedienproben.
 
-[macOS-Build und Tests](BUILD-AND-TEST.md) · [Linux-Build und Paketierung](LINUX-BUILD.md) · [Distribution und Updates](SPARKLE-RELEASE.md)
+[macOS-Build und Tests](BUILD-AND-TEST.md) · [Linux-Build und Paketierung](LINUX-BUILD.md) · [Windows-Build und Tests](WINDOWS-BUILD.md) · [Distribution und Updates](SPARKLE-RELEASE.md)
 
 ## Windows
 

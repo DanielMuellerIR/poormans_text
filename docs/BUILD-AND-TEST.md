@@ -28,7 +28,8 @@ im Repo-Root ab:
 Das App-Bundle enthält die CLI unter `Contents/Resources/poormans-text`, die
 Projektlizenz unter `Contents/Resources/LICENSE.txt` und das aus
 `Assets/AppIcon.png` erzeugte App-Icon. `scripts/build_icon.sh` baut daraus das
-vollständige ICNS-Größenset unter `.build/icon/`. Lokale Builds sind ad-hoc-signiert
+vollständige ICNS-Größenset unter `.build/icon/` und komprimiert dessen
+PNG-Daten [verlustfrei](MACOS-SIZE.md). Lokale Builds sind ad-hoc-signiert
 und dürfen nicht nach `/Applications` kopiert werden.
 
 Dazu kommt der Updater: `scripts/build_app.sh` kopiert das von SwiftPM
@@ -205,11 +206,11 @@ und Zielprüfung (Schritte 1 bis 4) und schließt statt der Installation so ab:
 6. DMG separat notarisieren, stapeln, per Gatekeeper prüfen, headless mounten und
    eine SHA-256-Datei erzeugen.
 
-Ergebnis sind `Poor-Mans-Text-<Version>.dmg` und
-`Poor-Mans-Text-<Version>.dmg.sha256` im Repo-Root; `/Applications` bleibt
+Ergebnis sind `dist/Poor-Mans-Text-<Version>.dmg` und
+`dist/Poor-Mans-Text-<Version>.dmg.sha256`; `/Applications` bleibt
 unberührt. Existiert das Paar dieser Version schon, bricht der Lauf mit Exit 73
-ab. Nach manueller Installation aus dem DMG bietet die App die CLI-Einrichtung
-beim ersten Start optional an.
+ab. Nach manueller Installation aus dem DMG lässt sich der CLI-Link
+unter **Formate und Werkzeuge** einrichten.
 
 ## Vollständiges Release in einem Lauf
 
@@ -278,7 +279,7 @@ Zwischenablage; sie verändern keine Benutzerpräferenzen.
 Diese Prüfungen belegen Modell und Bundle, keine visuelle Bedienprüfung.
 
 `ClipboardImportTests` verwendet eigene benannte Zwischenablagen und echte
-temporäre RTF-/RTFD-/HTML-Fixtures. Die Prüfungen belegen Formatvorrang,
+temporäre Klartext-, RTF-, RTFD- und HTML-Dateien. Die Prüfungen belegen Formatvorrang,
 ausdrückliches Lesen verzögert angebotener Daten, Listen/Links, unveränderte
 Quell- und Assetbytes, Vorschau, getrennte temporäre und dauerhafte Ergebnisse,
 Zielschutz, Abbruch, fehlendes Pandoc und Aufräumen beim normalen Beenden.
@@ -290,6 +291,27 @@ Die native Abnahme ergänzt echtes ⌘V, bearbeitbare Textfelder, leere/reine
 Textzwischenablagen, Vorschau, Abbruch, Sichern und die dauerhaft auflösbaren
 Assetverweise am notarisiert installierten Bundle. Verhalten und Grenzen stehen
 in [CLIPBOARD-IMPORT.md](CLIPBOARD-IMPORT.md).
+
+## Fenster und Bedienungshilfen unter macOS
+
+`scripts/windows_checks/capture_macos.sh` kann neben dem historischen
+Vergleichsstand auch den aktuellen Quellbaum prüfen. Im temporären
+Arbeitsverzeichnis ein neues Ausgabeziel wählen. Die Probe benötigt
+Bildschirmaufnahme und Bedienungshilfen für den aufrufenden Prozess.
+
+```sh
+export AGENT_WORK="$(mktemp -d)"
+python3 scripts/windows_checks/selection_fixtures.py ./poormans-text "$AGENT_WORK/selection"
+PMT_CAPTURE_CURRENT=1 PMT_CAPTURE_ALL=1 bash scripts/windows_checks/capture_macos.sh \
+  "$AGENT_WORK/views" "$AGENT_WORK/selection"
+```
+
+Der Hilfsprozess öffnet die echten Ansichten ohne Aktivierung mit eigener
+Bundle-Kennung, Testdokumenten und flüchtigen Einstellungen. Ein zweiter
+Prozess prüft die Fensterstruktur, Sichtbarkeit der zentralen Bedienelemente
+und die Navigation zu den Optionen über die Bedienungshilfen. Die Aufnahmen
+decken Deutsch und Englisch im hellen und dunklen Modus ab.
+`PMT_ONLY_VARIANT=de-light` begrenzt den Lauf auf eine Variante.
 
 ## Abbruch und Zeitlimits headless prüfen
 

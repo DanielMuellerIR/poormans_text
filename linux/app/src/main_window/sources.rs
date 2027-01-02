@@ -1,6 +1,6 @@
 use super::{
     dialogs::{dialog_error, reject_remote, ticket_current},
-    widgets::{scroll, text_view},
+    widgets::{label, scroll, text_view},
 };
 use crate::{Shared, View, model::tr, receipt};
 use gtk::{gio, prelude::*};
@@ -12,13 +12,14 @@ pub(super) struct Sources {
     pub controls: gtk::FlowBox,
     pub choose: gtk::Button,
     pub catalog: gtk::Button,
+    pub parts: gtk::Button,
     folder: gtk::Button,
     clear: gtk::Button,
     receipt_editor: gtk::Button,
     receipt_batch: gtk::Button,
 }
 
-pub(super) fn build(outer: &gtk::Box) -> Sources {
+pub(super) fn build(outer: &gtk::Box, stack: &gtk::Stack) -> Sources {
     let source_controls = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .homogeneous(false)
@@ -55,20 +56,20 @@ pub(super) fn build(outer: &gtk::Box) -> Sources {
     )));
     let receipt_batch = gtk::Button::with_label(tr("Belegmaske anwenden…", "Apply receipt mask…"));
     receipt_batch.set_tooltip_text(Some(tr(
-        "Wendet dieselbe gespeicherte Maske auf mehrere PDF-Belege an und schreibt je Beleg eine JSON-Datei.",
-        "Applies one saved mask to multiple PDF receipts and writes one JSON file per receipt.",
+        "Wendet eine gespeicherte Maske auf mehrere PDF-Belege an und exportiert JSON oder CSV.",
+        "Applies one saved mask to multiple PDF receipts and exports JSON or CSV.",
     )));
-    for b in [
-        &choose,
-        &folder,
-        &clear,
-        &catalog,
-        &receipt_editor,
-        &receipt_batch,
-    ] {
+    let parts = gtk::Button::with_label(tr("Teile auswählen…", "Select parts…"));
+    parts.set_tooltip_text(Some(tr(
+        "Wählt Seiten, Tabellenblätter, Folien oder Kapitel aus genau einer Datei aus.",
+        "Select pages, sheets, slides or chapters from exactly one file.",
+    )));
+    choose.add_css_class("suggested-action");
+    for b in [&choose, &folder, &parts, &clear] {
         source_controls.append(b);
     }
-    outer.append(&source_controls);
+    let drop_area = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    drop_area.add_css_class("source-panel");
     let sources = text_view();
     sources.buffer().set_text(tr(
         "Dateien oder Ordner hier ablegen…",
@@ -78,12 +79,39 @@ pub(super) fn build(outer: &gtk::Box) -> Sources {
         "Dateien oder Ordner hier ablegen. Quellen bleiben unverändert.",
         "Drop files or folders here. Source documents remain unchanged.",
     )));
-    outer.append(&scroll(&sources, 75));
+    sources.set_top_margin(4);
+    sources.set_bottom_margin(4);
+    let source_scroll = scroll(&sources, 46);
+    source_scroll.set_vexpand(false);
+    drop_area.append(&source_scroll);
+    drop_area.append(&source_controls);
+    outer.append(&drop_area);
+    let receipts = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    receipts.set_margin_top(24);
+    receipts.set_margin_bottom(24);
+    receipts.set_margin_start(24);
+    receipts.set_margin_end(24);
+    let title = label(tr(
+        "Daten aus PDF-Belegen lesen",
+        "Extract data from PDF receipts",
+    ));
+    title.add_css_class("title-3");
+    receipts.append(&title);
+    receipts.append(&label(tr(
+        "Wähle im nächsten Schritt PDF-Belege oder verwende die Quellen aus „Umwandeln“.",
+        "Choose PDF receipts in the next step or use the sources from Convert.",
+    )));
+    receipt_editor.set_halign(gtk::Align::Start);
+    receipt_batch.set_halign(gtk::Align::Start);
+    receipts.append(&receipt_editor);
+    receipts.append(&receipt_batch);
+    stack.add_titled(&receipts, Some("receipts"), tr("Belege", "Receipts"));
     Sources {
         list: sources,
         controls: source_controls,
         choose,
         catalog,
+        parts,
         folder,
         clear,
         receipt_editor,
@@ -104,7 +132,9 @@ impl Sources {
             let state = state.clone();
             let bridge = bridge.clone();
             button.connect_clicked(move |_| {
-                if let Some(window) = window.upgrade() {
+                if !state.borrow().is_busy()
+                    && let Some(window) = window.upgrade()
+                {
                     open(&window, &bridge, &state.borrow().sources);
                 }
             });
@@ -163,11 +193,16 @@ pub(crate) fn set_sources(state: &Shared, view: &View, paths: Vec<PathBuf>) {
     view.rejection.set_text("");
     let mut s = state.borrow_mut();
     s.advance_generation();
+    if let Some(binding) = s.selection_binding.take() {
+        let entry = view.controls.value(binding.option);
+        if entry.text() == binding.range {
+            entry.set_text("");
+        }
+    }
     s.sources = paths;
     s.clipboard_source = None;
     #[cfg(feature = "ui-self-test")]
     crate::self_test::sources_changed(&s.sources);
-    s.files.clear();
     let displayed = s
         .sources
         .iter()
@@ -183,15 +218,8 @@ pub(crate) fn set_sources(state: &Shared, view: &View, paths: Vec<PathBuf>) {
     } else {
         &displayed
     });
-    view.files.set_sensitive(false);
-    view.files.set_model(Some(&gtk::StringList::new(&[tr(
-        "Noch kein Ergebnis",
-        "No result yet",
-    )])));
-    view.open.set_sensitive(false);
-    view.copy.set_sensitive(false);
-    view.compare.set_sensitive(false);
-    view.preview.buffer().set_text("");
+    view.queue.reset_finished_jobs();
+    super::results::clear(state, view);
     view.diagnostics.buffer().set_text("");
     view.details.buffer().set_text("");
     view.status.set_text(tr(

@@ -9,12 +9,26 @@ struct MarkdownPreviewPane: View {
     let result: ConversionResult
     let target: ConversionTextRange?
     let targetRequest: Int
+    let onInvalidated: () -> Void
+    @State private var section: MarkdownPreviewSection
     @State private var rendered: RenderedMarkdownPreview?
     @State private var assets: PreviewAssets?
     @State private var mode = 0
     @State private var query = ""
     @State private var searchRequest = 0
     @State private var backwards = false
+    @State private var lastMatch: Range<Int>?
+    @State private var sourceSelection: NSRange?
+    @State private var selectionRequest = 0
+    @State private var readTask: Task<Void, Never>?
+    @State private var generation = UUID()
+    @State private var reading = false
+    @State private var changed = false
+    @State private var readError: LocalizedStringKey?
+    @State private var confirmedTarget: ConversionTextRange?
+    @State private var renderedAnchor: String?
+    @State private var targetFailed = false
+    @State private var targetPartial = false
     @State private var matchMissing = false
     @State private var imageFailed = false
     @State private var loading = true
@@ -23,13 +37,21 @@ struct MarkdownPreviewPane: View {
 
     init(
         preview: MarkdownPreview, result: ConversionResult, target: ConversionTextRange? = nil,
-        targetRequest: Int = 0
+        targetRequest: Int = 0, onInvalidated: @escaping () -> Void = {}
     ) {
         self.preview = preview
         self.result = result
         self.target = target
         self.targetRequest = targetRequest
+        self.onInvalidated = onInvalidated
+        _section = State(initialValue: preview.firstSection)
     }
+
+    private var firstSection: Bool {
+        section.offset == 0 && section.endOffset == preview.firstSection.endOffset
+    }
+    private var showRendered: Bool { firstSection && mode == 0 }
+    private var anchor: String? { firstSection && !changed ? renderedAnchor : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -37,6 +59,7 @@ struct MarkdownPreviewPane: View {
                 modePicker
                 HStack(spacing: 10) { searchControls }
             }
+            if preview.truncated { sectionControls }
             if let assets, !assets.localFiles.isEmpty {
                 DisclosureGroup("Local files") {
                     ScrollView {
@@ -55,60 +78,93 @@ struct MarkdownPreviewPane: View {
                 }
             }
             ZStack {
-                if mode == 1 {
+                if !showRendered {
                     PreviewSourceView(
-                        text: preview.text, query: query, request: searchRequest, backwards: backwards,
-                        target: validTarget, targetRequest: targetRequest, missing: { matchMissing = $0 })
+                        text: section.text, offset: section.offset, query: preview.truncated ? "" : query,
+                        request: searchRequest, backwards: backwards,
+                        target: sourceSelection, targetRequest: selectionRequest,
+                        missing: { matchMissing = $0 })
                 } else if let rendered {
                     PreviewWebView(
-                        rendered: rendered, assets: assets, query: query, request: searchRequest,
-                        backwards: backwards, anchor: validTarget.flatMap { rendered.anchor(for: $0)?.id },
-                        anchorRequest: targetRequest,
-                        missing: { matchMissing = $0 }, imageFailed: { imageFailed = true })
+                        rendered: rendered, assets: assets, query: preview.truncated ? "" : query,
+                        request: searchRequest, backwards: backwards,
+                        anchor: anchor, anchorRequest: targetRequest,
+                        missing: { absent in if !preview.truncated { matchMissing = absent } },
+                        imageFailed: { imageFailed = true })
                 }
-                if loading, mode == 0 { ProgressView("Loading preview…") }
+                if loading && showRendered { ProgressView("Loading preview…") }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.2)))
             VStack(alignment: .leading, spacing: 3) {
-                if preview.truncated { Text("Preview limited to 256 KiB. Open the file to read all text.") }
-                if rendered?.limited == true {
-                    Text("Rendered preview limited. The Markdown file remains complete.")
+                if showRendered {
+                    if rendered?.limited == true {
+                        Text("Rendered preview limited. The Markdown file remains complete.")
+                    }
+                    if rendered?.hasLiteralHTML == true { Text("HTML is shown as text in the preview.") }
+                    if rendered?.hasUnsupportedMarkup == true {
+                        Text("Some Markdown extensions are shown as text.")
+                    }
+                    if rendered?.unavailableImageCount ?? 0 > 0 || imageFailed {
+                        Text("Some images are unavailable in the preview.")
+                    }
                 }
-                if rendered?.hasLiteralHTML == true { Text("HTML is shown as text in the preview.") }
-                if rendered?.hasUnsupportedMarkup == true {
-                    Text("Some Markdown extensions are shown as text.")
-                }
-                if rendered?.unavailableImageCount ?? 0 > 0 || imageFailed {
-                    Text("Some images are unavailable in the preview.")
-                }
-                if target != nil,
-                    validTarget == nil
-                        || (mode == 0 && rendered != nil
-                            && validTarget.flatMap { rendered?.anchor(for: $0) } == nil)
+                if changed {
+                    Text("The Markdown file changed. Reopen the preview to read the current file.")
+                        .foregroundStyle(.orange)
+                } else if let readError {
+                    Text(readError).foregroundStyle(.orange)
+                } else if targetFailed
+                    || (showRendered && rendered != nil && confirmedTarget != nil && anchor == nil)
                 {
                     Text("The preview position cannot be verified or is outside this excerpt.")
                 }
-                if matchMissing, !query.isEmpty { Text("No match in this preview.") }
-                Text("Links are inactive in the preview.")
+                if targetPartial { Text("Showing the start of this verified position.") }
+                if matchMissing, !query.isEmpty {
+                    Text(preview.truncated ? "No match in the Markdown file." : "No match in this preview.")
+                }
+                if showRendered { Text("Links are inactive in the preview.") }
             }.font(.caption).foregroundStyle(.secondary)
         }
-        .onChange(of: query) { _ in find(backwards: false) }
+        .onChange(of: query) { _ in
+            if preview.truncated {
+                cancelRead()
+                lastMatch = nil
+                sourceSelection = nil
+                readError = nil
+                matchMissing = false
+            } else {
+                find(backwards: false)
+            }
+        }
+        .onChange(of: target) { _ in revealTarget() }
+        .onChange(of: targetRequest) { _ in revealTarget() }
+        .onDisappear { cancelRead() }
         .sheet(item: $selectedFile) { file in
             LocalFilePreviewPane(path: file.path, assets: assets)
         }
         .task(id: preview.id) {
+            guard !Task.isCancelled else { return }
+            cancelRead()
+            section = preview.firstSection
+            sourceSelection = nil
+            rendered = nil
+            assets = nil
+            changed = false
+            lastMatch = nil
+            readError = nil
             loading = true
             imageFailed = false
             matchMissing = false
+            revealTarget()
             let result = result, text = preview.text
             let unavailable = NSLocalizedString("Image unavailable in preview", comment: "")
             let limit = NSLocalizedString("Rendered preview limited", comment: "")
             let metadata = NSLocalizedString("Document metadata", comment: "")
             let language = Bundle.main.preferredLocalizations.first?.hasPrefix("de") == true ? "de" : "en"
-            let prepared = await Task.detached(priority: .userInitiated) {
+            let render = Task.detached(priority: .userInitiated) {
                 let assets = try? PreviewAssets(
                     outputDirectory: result.outputDirectory, assets: result.assets)
                 return (
@@ -116,57 +172,204 @@ struct MarkdownPreviewPane: View {
                         text, assets: assets, imageUnavailable: unavailable, limitMessage: limit,
                         metadataTitle: metadata, language: language), assets
                 )
-            }.value
+            }
+            let prepared = await withTaskCancellationHandler(
+                operation: { await render.value }, onCancel: { render.cancel() })
             guard !Task.isCancelled else { return }
             rendered = prepared.0
+            updateRenderedAnchor()
             assets = prepared.1
             loading = false
         }
     }
 
     private var modePicker: some View {
-        Picker("Preview view", selection: $mode) {
+        Picker(
+            "Preview view", selection: Binding(get: { firstSection ? mode : 1 }, set: { mode = $0 })
+        ) {
             Text("Rendered").tag(0)
             Text("Markdown").tag(1)
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
+        }
+        .pickerStyle(.segmented).labelsHidden().frame(width: 210)
+        .disabled(!firstSection)
+        .help(firstSection ? "Preview view" : "Later excerpts use Markdown source view.")
     }
+
+    private var sectionControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                turn(backwards: true)
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .help("Previous excerpt").accessibilityLabel("Previous excerpt")
+            .disabled(section.offset == 0 || changed)
+            Button {
+                turn(backwards: false)
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            .help("Next excerpt").accessibilityLabel("Next excerpt")
+            .disabled(section.endOffset >= preview.byteCount || changed)
+            Text(
+                verbatim: String(
+                    format: NSLocalizedString("Bytes %@–%@ of %@", comment: ""),
+                    (section.offset + 1).formatted(), section.endOffset.formatted(),
+                    preview.byteCount.formatted())
+            )
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if reading { ProgressView().controlSize(.small).accessibilityLabel("Reading Markdown…") }
+        }
+        .controlSize(.small)
+    }
+
     @ViewBuilder private var searchControls: some View {
+        let label: LocalizedStringKey = preview.truncated ? "Find in Markdown file" : "Find in preview"
         Button {
             searchFocused = true
         } label: {
             Image(systemName: "magnifyingglass")
         }
-        .keyboardShortcut("f", modifiers: .command).help("Find in preview").accessibilityLabel(
-            Text("Find in preview"))
-        TextField("Find in preview", text: $query)
+        .keyboardShortcut("f", modifiers: .command).help(Text(label)).accessibilityLabel(Text(label))
+        TextField(label, text: $query)
             .textFieldStyle(.roundedBorder).frame(minWidth: 130, maxWidth: 220)
             .focused($searchFocused)
             .onSubmit { find(backwards: false) }
+            .disabled(changed)
         Button {
             find(backwards: true)
         } label: {
             Image(systemName: "chevron.up")
         }
-        .help("Previous match").accessibilityLabel(Text("Previous match")).disabled(query.isEmpty)
+        .help("Previous match").accessibilityLabel(Text("Previous match")).disabled(query.isEmpty || changed)
         Button {
             find(backwards: false)
         } label: {
             Image(systemName: "chevron.down")
         }
-        .help("Next match").accessibilityLabel(Text("Next match")).disabled(query.isEmpty)
+        .help("Next match").accessibilityLabel(Text("Next match")).disabled(query.isEmpty || changed)
     }
 
-    private var validTarget: ConversionTextRange? {
-        guard let target, target.file == result.markdownFile.lastPathComponent,
-            preview.matchesExpectedOutput == true,
-            target.utf8Offset >= 0, target.utf8Length >= 0, target.utf8Offset <= preview.text.utf8.count,
-            target.utf8Length <= preview.text.utf8.count - target.utf8Offset
-        else { return nil }
-        return target
+    private func turn(backwards: Bool) {
+        let preview = preview, section = section
+        read({ try preview.adjacent(to: section, backwards: backwards) }) { next in
+            self.section = next
+            sourceSelection = nil
+            lastMatch = nil
+            targetFailed = false
+            targetPartial = false
+        }
     }
+
+    private func revealTarget() {
+        targetFailed = false
+        targetPartial = false
+        confirmedTarget = nil
+        renderedAnchor = nil
+        guard let target else {
+            if lastMatch == nil {
+                cancelRead()
+                sourceSelection = nil
+            }
+            return
+        }
+        guard !changed, let range = preview.verifiedByteRange(for: target) else {
+            targetFailed = true
+            return
+        }
+        let preview = preview
+        read({ try preview.verifiedSection(for: target) }) { verified in
+            guard let verified, let selection = verified.visibleSelection(for: range) else {
+                targetFailed = true
+                return
+            }
+            section = verified
+            confirmedTarget = target
+            targetPartial = range.upperBound > verified.endOffset
+            updateRenderedAnchor()
+            if targetPartial { mode = 1 }
+            sourceSelection = selection
+            selectionRequest += 1
+            lastMatch = nil
+        }
+    }
+
+    private func updateRenderedAnchor() {
+        guard firstSection, !targetPartial, let confirmedTarget else {
+            renderedAnchor = nil
+            return
+        }
+        renderedAnchor = rendered?.anchor(for: confirmedTarget)?.id
+    }
+
     private func find(backwards: Bool) {
         self.backwards = backwards
-        searchRequest += 1
+        guard preview.truncated else {
+            searchRequest += 1
+            return
+        }
+        let preview = preview, query = query
+        guard !changed, !query.isEmpty else { return }
+        let start =
+            backwards
+            ? lastMatch?.lowerBound ?? section.endOffset : lastMatch?.upperBound ?? section.offset
+        read({ try preview.find(query, from: start, backwards: backwards) }) { match in
+            matchMissing = match == nil
+            guard let match else { return }
+            section = match.section
+            mode = 1
+            lastMatch = match.bytes
+            sourceSelection = match.section.selection(for: match.bytes)
+            selectionRequest += 1
+            targetFailed = false
+            targetPartial = false
+        }
+    }
+
+    private func read<Value: Sendable>(
+        _ operation: @escaping @Sendable () throws -> Value, onValue: @escaping (Value) -> Void
+    ) {
+        cancelRead()
+        let current = generation
+        readError = nil
+        matchMissing = false
+        reading = true
+        let work = Task.detached(priority: .userInitiated, operation: operation)
+        readTask = Task {
+            defer {
+                if generation == current {
+                    reading = false
+                    readTask = nil
+                }
+            }
+            do {
+                let value = try await withTaskCancellationHandler(
+                    operation: { try await work.value }, onCancel: { work.cancel() })
+                guard generation == current, !Task.isCancelled else { return }
+                onValue(value)
+            } catch {
+                guard generation == current, !Task.isCancelled else { return }
+                switch error {
+                case MarkdownPreview.ReadFailure.changed:
+                    changed = true
+                    sourceSelection = nil
+                    targetPartial = false
+                    onInvalidated()
+                case MarkdownPreview.ReadFailure.queryTooLong:
+                    readError = "Use a shorter search term (up to 2 KiB)."
+                default:
+                    readError = "This Markdown excerpt could not be read as UTF-8."
+                }
+            }
+        }
+    }
+
+    private func cancelRead() {
+        generation = UUID()
+        readTask?.cancel()
+        readTask = nil
+        reading = false
     }
 }
 
@@ -273,10 +476,11 @@ private struct PreviewToolbarLayout: Layout {
 
 private struct PreviewSourceView: NSViewRepresentable {
     let text: String
+    let offset: Int
     let query: String
     let request: Int
     let backwards: Bool
-    let target: ConversionTextRange?
+    let target: NSRange?
     let targetRequest: Int
     let missing: (Bool) -> Void
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -285,6 +489,8 @@ private struct PreviewSourceView: NSViewRepresentable {
         view.isEditable = false
         view.isSelectable = true
         view.isRichText = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isAutomaticDataDetectionEnabled = false
         view.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         view.textColor = .textColor
         view.backgroundColor = .textBackgroundColor
@@ -304,19 +510,26 @@ private struct PreviewSourceView: NSViewRepresentable {
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NSTextView else { return }
-        let changed = view.string != text
+        let newText = !view.string.utf8.elementsEqual(text.utf8)
+        let changed = newText || context.coordinator.offset != offset
         if changed {
-            view.string = text
+            if newText { view.string = text }
+            context.coordinator.offset = offset
             context.coordinator.lastRequest = -1
         }
-        if context.coordinator.target != target || context.coordinator.targetRequest != targetRequest,
-            let target,
-            let selection = Self.selection(target, in: text)
+        if changed || context.coordinator.target != target
+            || context.coordinator.targetRequest != targetRequest,
+            let target
         {
-            view.setSelectedRange(selection)
-            view.scrollRangeToVisible(selection)
+            view.setSelectedRange(target)
+            view.scrollRangeToVisible(target)
+        } else if changed {
+            let beginning = NSRange(location: 0, length: 0)
+            view.setSelectedRange(beginning)
+            view.scrollRangeToVisible(beginning)
         } else if target == nil, context.coordinator.target != nil {
-            view.setSelectedRange(NSRange(location: view.selectedRange().location, length: 0))
+            let current = min(view.selectedRange().location, (text as NSString).length)
+            view.setSelectedRange(NSRange(location: current, length: 0))
         }
         context.coordinator.target = target
         context.coordinator.targetRequest = targetRequest
@@ -343,18 +556,10 @@ private struct PreviewSourceView: NSViewRepresentable {
         let absent = found.location == NSNotFound
         DispatchQueue.main.async { missing(absent) }
     }
-    private static func selection(_ target: ConversionTextRange, in text: String) -> NSRange? {
-        let data = Data(text.utf8)
-        guard target.text(in: data) != nil else { return nil }
-        let start = text.utf8.index(text.utf8.startIndex, offsetBy: target.utf8Offset)
-        let end = text.utf8.index(start, offsetBy: target.utf8Length)
-        guard let lower = String.Index(start, within: text), let upper = String.Index(end, within: text)
-        else { return nil }
-        return NSRange(lower..<upper, in: text)
-    }
     final class Coordinator {
+        var offset = -1
         var lastRequest = -1
-        var target: ConversionTextRange?
+        var target: NSRange?
         var targetRequest = -1
     }
 }

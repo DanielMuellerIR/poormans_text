@@ -24,6 +24,14 @@ impl Offer {
     pub fn new(mime: &str) -> Option<Self> {
         let extension = match mime.split(';').next()?.trim().to_ascii_lowercase().as_str() {
             "text/html" => "html",
+            "text/plain"
+                if mime
+                    .split(';')
+                    .skip(1)
+                    .all(|part| part.trim().eq_ignore_ascii_case("charset=utf-8")) =>
+            {
+                "txt"
+            }
             "application/rtf" | "text/rtf" => "rtf",
             "image/png" => "png",
             "image/jpeg" => "jpg",
@@ -59,7 +67,18 @@ impl Source {
     pub fn path(&self) -> &Path {
         &self.path
     }
+    pub fn is_literal_text(&self) -> bool {
+        self.path.extension().is_some_and(|ext| ext == "txt")
+    }
+
     fn stage(data: &[u8], offer: &Offer) -> Result<Self, String> {
+        if offer.extension == "txt" && (std::str::from_utf8(data).is_err() || data.contains(&0)) {
+            return Err(tr(
+                "Unformatierter Text muss gültiges UTF-8 ohne Nullbytes sein.",
+                "Plain text must be valid UTF-8 without null bytes.",
+            )
+            .into());
+        }
         let name =
             InputName::new(&format!("clipboard.{}", offer.extension)).map_err(|e| e.to_string())?;
         let binding = BoundInput::new(data, name).map_err(|e| e.to_string())?;
@@ -237,11 +256,13 @@ mod tests {
             "image/heic",
             "text/html;charset=utf-8",
             "application/rtf",
+            "text/plain",
+            "text/plain;charset=UTF-8",
         ] {
             assert!(Offer::new(mime).is_some());
         }
         for mime in [
-            "text/plain",
+            "text/plain;charset=iso-8859-1",
             "text/richtext",
             "application/octet-stream",
             "image/heif",

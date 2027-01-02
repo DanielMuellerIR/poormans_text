@@ -68,6 +68,13 @@ pub(crate) fn apply() {
     provider.load_from_string(
         r#"
         window { font-family: "Geist", sans-serif; }
+        .source-panel {
+            padding: 8px;
+            border: 1px dashed alpha(currentColor, 0.30);
+            border-radius: 10px;
+            background: alpha(@theme_selected_bg_color, 0.05);
+        }
+        .source-panel textview, .source-panel textview text { background: transparent; }
         textview.monospace, textview.monospace text { font-family: "Geist Mono", monospace; }
         "#,
     );

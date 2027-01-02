@@ -14,8 +14,12 @@ struct LinuxReceiptPDF {
         let text: String
         let rectangle: ReceiptRectangle
         let line: Int
+        let followsRotation: Bool?
 
-        var receiptWord: ReceiptWord { ReceiptWord(text: text, rectangle: rectangle, line: line) }
+        var receiptWord: ReceiptWord {
+            ReceiptWord(text: text, rectangle: rectangle, line: line, origin: .embeddedText,
+                        isUncertain: false, followsRotation: followsRotation == true)
+        }
     }
 
     let document: ReceiptDocument
@@ -41,13 +45,14 @@ struct LinuxReceiptPDF {
                     snapshot, original: url, identity: identity,
                     selection: .page(renderPage + 1))
             }
-            let pages = payloads.map { page in
+            let embedded = payloads.map { page in
                 ReceiptPage(
                     pointsPerMillimeter: page.pointsPerMillimeter,
-                    words: page.words.map(\.receiptWord))
+                    words: page.words.map(\.receiptWord), displayRotation: page.geometry.rotation)
             }
-            guard pages.contains(where: { !$0.words.isEmpty }) else {
-                throw ReceiptPDFError("The PDF contains no usable embedded text. Scanned pages require OCR.")
+            let pages = try ReceiptOCR.complete(embedded) { index in
+                let geometry = payloads[index].geometry
+                return (try recognize(snapshot, page: index, geometry: geometry), geometry.rotation)
             }
             return Self(
                 document: ReceiptDocument(pages: pages), pages: payloads.map(\.geometry),
@@ -69,7 +74,36 @@ struct LinuxReceiptPDF {
             let preview = try LinuxSourcePreview.renderVerifiedSnapshot(
                 snapshot, original: url, identity: identity,
                 selection: .page(page + 1))
-            return (payload.words.map(\.receiptWord), preview)
+            let words: [ReceiptWord]
+            if payload.words.isEmpty, preview.count <= ReceiptOCR.maximumPages,
+                try readPages(snapshot).allSatisfy({ $0.words.isEmpty })
+            {
+                words = try recognize(snapshot, page: page, geometry: payload.geometry)
+            } else {
+                words = payload.words.map(\.receiptWord)
+            }
+            return (words, preview)
+        }
+    }
+
+    private static func recognize(_ snapshot: URL, page: Int, geometry: ReceiptPDFPageGeometry) throws
+        -> [ReceiptWord]
+    {
+        try LinuxBackendWorkDirectory.withTemporaryDirectory { directory in
+            let rendered = try LinuxBackendResources.runPython(
+                script: "poppler", arguments: ["receipt-ocr", snapshot.path, String(page + 1)],
+                in: directory, readOnlyPaths: [snapshot])
+            try ConversionExecution.check()
+            guard rendered.status == 0 else {
+                if rendered.status == 69 { throw PlatformBackendUnavailable("local PDF receipt OCR raster") }
+                throw ReceiptPDFError(
+                    rendered.standardError.isEmpty
+                        ? "The scanned receipt page could not be rendered for OCR." : rendered.standardError)
+            }
+            let raster = directory.appendingPathComponent("receipt-ocr.png")
+            let recognition = try LinuxOCR.recognize(pngURL: raster, receiptGeometry: true)
+            return try ReceiptOCR.pageWords(
+                recognition, bounds: geometry.bounds.cgRect, rotation: geometry.rotation)
         }
     }
 

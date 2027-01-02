@@ -20,6 +20,23 @@ Erfordert eine einseitige PDF-Datei als ReceiptPdf.
 Prüft die Installations- und Deinstallationsfenster in beiden Sprachen in
 einem Konto ohne Installation. Bricht jeweils vor der Bestätigung ab.
 
+.PARAMETER WorkspaceOnly
+Prüft die neue Arbeitsfläche und die Warteschlange in beiden Sprachen.
+
+.PARAMETER RequireBatchPlan
+Prüft zusätzlich die Vorprüfung, das Überspringen und das Umbenennen belegter Ziele.
+Erfordert den mit der aktuellen App gebauten CLI.
+
+.PARAMETER LargePreviewOnly
+Prüft Ausschnittwechsel und Suche bis ans Ende einer langen Markdown-Ausgabe.
+
+.PARAMETER RequireRunningPause
+Prüft, dass der laufende Stapel ein begonnenes Dokument beendet und weitere bis
+zum Fortsetzen zurückhält.
+
+.PARAMETER RequireProfileCompare
+Prüft im Workspace-Lauf das gezielte Wiederherstellen eines einzelnen Profilwerts.
+
 .PARAMETER SelectionFixtures
 Prüft separat die Inhaltsauswahl mit dem von selection_fixtures.py erzeugten
 lokalen Verzeichnis und vergleicht Markdown und Bild mit der Referenz.
@@ -34,6 +51,11 @@ param(
     [string]$ReceiptPdf,
     [switch]$SelectionProfileOnly,
     [switch]$SetupOnly,
+    [switch]$WorkspaceOnly,
+    [switch]$LargePreviewOnly,
+    [switch]$RequireBatchPlan,
+    [switch]$RequireRunningPause,
+    [switch]$RequireProfileCompare,
     [string]$SelectionFixtures,
     [ValidateSet("light","dark","both")][string]$Theme = "both",
     [ValidateRange(10, 180)][int]$TimeoutSeconds = 45
@@ -42,9 +64,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($SelectionProfileOnly -and !$ReceiptPdf) { throw 'Für die Auswahlprüfung fehlt ReceiptPdf.' }
-if ($SetupOnly -and $SelectionProfileOnly) { throw 'Setup und Profilauswahl getrennt prüfen.' }
+if ($RequireProfileCompare -and !$WorkspaceOnly) { throw 'Der Profilvergleich gehört zum Workspace-Lauf.' }
+if ($SetupOnly -and ($SelectionProfileOnly -or $WorkspaceOnly -or $LargePreviewOnly -or $RequireBatchPlan -or $RequireRunningPause)) { throw 'Setup und App getrennt prüfen.' }
 if ($SelectionFixtures) {
-    if ($SetupOnly -or $SelectionProfileOnly) { throw 'Die Inhaltsauswahl separat prüfen.' }
+    if ($SetupOnly -or $SelectionProfileOnly -or $WorkspaceOnly -or $LargePreviewOnly) { throw 'Die Inhaltsauswahl separat prüfen.' }
     . (Join-Path $PSScriptRoot 'Test-Selection.ps1')
 }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
@@ -82,6 +105,8 @@ public static class PmtDesktopNative
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after,
+        int x, int y, int width, int height, uint flags);
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
@@ -110,29 +135,20 @@ public static class PmtDesktopNative
     // tatsächlich gezeichneten Zustand gegen die Referenz vergleichen.
     public static bool IsPainted(System.Drawing.Bitmap frame, string view)
     {
-        bool web = view == "preview" || view == "comparison";
-        if (!web && view != "result" && view != "documents" && view != "failure" &&
-            view != "start" && view != "options") return true;
-        int left = frame.Width * (web ? 4 : 40) / 100;
-        int right = frame.Width * (web ? 17 : 60) / 100;
-        int top = frame.Height * (web ? 32 : 43) / 100;
-        int bottom = frame.Height * (web ? 55 : 69) / 100;
-        int blue = 0, green = 0, red = 0, min = 255, max = 0;
+        if (view != "preview" && view != "comparison") return true;
+        int left = frame.Width * 4 / 100;
+        int right = frame.Width * 17 / 100;
+        int top = frame.Height * 32 / 100;
+        int bottom = frame.Height * 55 / 100;
+        int min = 255, max = 0;
         for (int y = top; y < bottom; y += 3)
         for (int x = left; x < right; x += 3)
         {
             var c = frame.GetPixel(x, y);
-            if (c.B > c.G + 40 && c.B > c.R + 60) ++blue;
-            if (c.G > c.R + 45 && c.G > c.B + 40) ++green;
-            if (c.R > c.G + 60 && c.R > c.B + 60) ++red;
             min = Math.Min(min, (int)c.G);
             max = Math.Max(max, (int)c.G);
         }
-        if (web) return max - min > 70;
-        if (view == "options") return blue + green + red < 5 && max - min > 30;
-        if (view == "start") return blue > 20;
-        if (view == "failure") return red > 20;
-        return green > 20;
+        return max - min > 70;
     }
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
@@ -531,12 +547,18 @@ function Test-SelectionProfile {
 
 function Test-DocumentWindows {
     param($App, $Main, $Variant, $Documents)
+    Invoke-Control $Main 'receiptWorkspace'
+    [void](Wait-Observation $App 'sichtbarer Belegbereich' {
+        $control = Find-Control $Main 'receiptBatch'
+        $control -and !$control.Current.IsOffscreen
+    })
     Invoke-Control $Main 'receiptBatch'
     $batch = Wait-Observation $App 'Maskenstapel' { Find-Window $App 'receiptBatchWindow' }
     [void](Require-Control $batch 'receiptBatchChooseFiles')
     [void](Require-Control $batch 'receiptBatchChooseMask')
     Save-WindowPng $batch $App (Join-Path $evidence "$Variant-batch.png")
     (Get-Pattern $batch ([System.Windows.Automation.WindowPattern]::Pattern)).Close()
+    Invoke-Control $Main 'convertWorkspace'
     if (!$ReceiptPdf) { return }
     $pdf = Join-Path $Documents 'receipt.pdf'
     [IO.File]::Copy((Get-Item -LiteralPath $ReceiptPdf).FullName, $pdf, $false)
@@ -545,6 +567,13 @@ function Test-DocumentWindows {
         @('selectionChoose', 'selectionWindow', 'selectionConvert', 'selection'),
         @('chooseReceipt', 'receiptEditor', 'receiptSourceStatus', 'receipt')
     )) {
+        if ($case[1] -eq 'receiptEditor') {
+            Invoke-Control $Main 'receiptWorkspace'
+            [void](Wait-Observation $App 'sichtbare Belegauswahl' {
+                $control = Find-Control $Main 'chooseReceipt'
+                $control -and !$control.Current.IsOffscreen
+            })
+        }
         Select-DialogFile $App $Main $case[0] $pdf
         $window = Wait-Observation $App $case[1] {
             $window = Find-Window $App $case[1]
@@ -602,6 +631,11 @@ Path(sys.argv[2]).write_bytes(pdf_page(0, 1, b"q 240 0 0 400 20 20 cm BI /W 1 /H
         (Get-Pattern $editor ([System.Windows.Automation.WindowPattern]::Pattern)).Close()
         [void](Wait-Observation $App 'Hauptfenster nach fehlender Textebene' { $Main.Current.IsEnabled })
         Test-ReceiptBatch $App $Main $Documents $pdf
+        Invoke-Control $Main 'convertWorkspace'
+        [void](Wait-Observation $App 'sichtbare Dateiauswahl' {
+            $control = Find-Control $Main 'chooseDocuments'
+            $control -and !$control.Current.IsOffscreen
+        })
         $before = @(Get-ChildItem -LiteralPath $Documents -Force | ForEach-Object Name)
         Select-DialogFile $App $Main 'chooseDocuments' $pdf
         [void](Wait-Observation $App 'laufender PDF-Auftrag' { Find-Control $Main 'cancelConversion' })
@@ -785,10 +819,18 @@ function Save-WindowPng {
     $bitmap = [System.Drawing.Bitmap]::new($width, $height, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     try {
         $view = [IO.Path]::GetFileNameWithoutExtension($Path).Split('-')[-1]
-        $textAreas = if ($view -eq 'profileName') {
-            foreach ($id in @('dialogValue', 'dialogAccept')) {
-                (Require-Control $Window $id).Current.BoundingRectangle
-            }
+        $paintIds = switch ($view) {
+            'profileName' { 'dialogValue'; 'dialogAccept' }
+            'start' { 'chooseDocuments'; 'conversionProfile' }
+            'options' { 'spreadsheetFormat'; 'conversionProfile' }
+            'result' { 'showPreview'; 'resultSearch' }
+            'documents' { 'resultSearch'; 'chooseDocuments' }
+            'failure' { 'retryConversion' }
+            'queue' { 'pauseConversionQueue' }
+            'receipts' { 'chooseReceipt'; 'receiptBatch' }
+        }
+        $textAreas = foreach ($id in $paintIds) {
+            (Require-Control $Window $id).Current.BoundingRectangle
         }
         $painted = 0
         $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -1011,6 +1053,321 @@ function Test-SetupWindow {
     }
 }
 
+function Test-RunningBatchPause {
+    $base = Join-Path $privateRun 'active-pause'
+    $settings = Join-Path $base 'Settings'
+    $inputs = Join-Path $base 'Inputs'
+    [void][IO.Directory]::CreateDirectory($settings)
+    [void][IO.Directory]::CreateDirectory($inputs)
+    [IO.File]::WriteAllText((Join-Path $settings 'settings.json'),
+        '{"Language":"de","Appearance":"light","AutomaticUpdates":false,"Conversion":{"Jobs":1}}')
+    $first = Join-Path $inputs 'A-heavy.csv'
+    $second = Join-Path $inputs 'B-later.csv'
+    $third = Join-Path $inputs 'C-later.csv'
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $lines = @('Name,Value') + @(1..12000 | ForEach-Object { "Fixture row $_ with conversion work before the pause,42" })
+    [IO.File]::WriteAllLines($first, [string[]]$lines, $utf8)
+    [IO.File]::WriteAllLines($second, [string[]]@('Name,Value', 'Second,17'), $utf8)
+    [IO.File]::WriteAllLines($third, [string[]]@('Name,Value', 'Third,9'), $utf8)
+    $launch = [Diagnostics.ProcessStartInfo]::new($resolvedExe, ('"{0}" "{1}" "{2}"' -f $first, $second, $third))
+    $launch.UseShellExecute = $false
+    $launch.WorkingDirectory = [IO.Path]::GetDirectoryName($resolvedExe)
+    $launch.EnvironmentVariables['PMT_SETTINGS_DIRECTORY'] = $settings
+    $app = [Diagnostics.Process]::Start($launch)
+    try {
+        [void]$app.Handle
+        $main = Wait-Observation $app 'Hauptfenster des laufenden Stapels' { Find-Window $app 'mainWindow' }
+        [void](Wait-Observation $app 'laufendes erstes Dokument mit Pausenschalter' {
+            $status = Find-Control $main 'conversionProgressStatus'
+            $pause = Find-Control $main 'pauseBatchConversion'
+            $status -and $status.Current.Name -like '*A-heavy.csv*' -and $pause -and $pause.Current.IsEnabled
+        })
+        Invoke-Control $main 'pauseBatchConversion'
+        $output = Join-Path $inputs 'A-heavy-markdown\A-heavy.md'
+        $pending = Join-Path $inputs 'B-later-markdown\B-later.md'
+        [void](Wait-Observation $app 'fertiges erstes Dokument bei angeforderter Pause' {
+            $pause = Find-Control $main 'pauseBatchConversion'
+            [IO.File]::Exists($output) -and $pause -and $pause.Current.Name -eq 'Fortsetzen'
+        })
+        Assert-Check (![IO.File]::Exists($pending)) 'Das nächste Dokument wurde während der Pause fertig.'
+        $before = (Get-FileHash -LiteralPath $output).Hash
+        Start-Sleep -Milliseconds 600
+        Assert-Check (![IO.File]::Exists($pending)) 'Der Stapel lief während der Pause weiter.'
+        Invoke-Control $main 'pauseBatchConversion' 'Fortsetzen'
+        [void](Wait-Observation $app 'fortgesetzter Stapel' {
+            [IO.File]::Exists($pending) -and [IO.File]::Exists((Join-Path $inputs 'C-later-markdown\C-later.md')) -and
+                (Find-Control $main 'batchResults')
+        })
+        Assert-Check ((Get-FileHash -LiteralPath $output).Hash -eq $before) 'Das fertige Dokument wurde erneut veröffentlicht.'
+        Write-Verbose 'Der laufende Stapel beendet das aktive Dokument, wartet und setzt ohne neue Veröffentlichung fort.'
+    }
+    finally {
+        try { Close-OwnedApp $app }
+        finally { $app.Dispose() }
+    }
+}
+
+function Test-BatchPlan {
+    foreach ($action in @('batchPlanSkip', 'batchPlanRename')) {
+        $base = Join-Path $privateRun $action
+        $settings = Join-Path $base 'Settings'
+        $inputs = Join-Path $base 'Inputs'
+        $blocked = Join-Path $inputs 'Stapel B-markdown'
+        [void][IO.Directory]::CreateDirectory($settings)
+        [void][IO.Directory]::CreateDirectory($blocked)
+        [IO.File]::WriteAllText((Join-Path $settings 'settings.json'),
+            '{"Language":"de","Appearance":"light","ReviewBatch":true,"AutomaticUpdates":false}')
+        $marker = Join-Path $blocked 'marker.txt'
+        [IO.File]::WriteAllText($marker, 'Belegtes Ziel')
+        $launch = [Diagnostics.ProcessStartInfo]::new($resolvedExe, (New-BatchInputs $inputs))
+        $launch.UseShellExecute = $false
+        $launch.WorkingDirectory = [IO.Path]::GetDirectoryName($resolvedExe)
+        $launch.EnvironmentVariables['PMT_SETTINGS_DIRECTORY'] = $settings
+        $app = [Diagnostics.Process]::Start($launch)
+        try {
+            [void]$app.Handle
+            $main = Wait-Observation $app 'Hauptfenster der Vorprüfung' { Find-Window $app 'mainWindow' }
+            $window = Wait-Observation $app 'berechnete Vorprüfung' {
+                $window = Find-Window $app 'batchPlanWindow'
+                if ($window) {
+                    $button = Find-Control $window $action
+                    if ($button -and $button.Current.IsEnabled) { $window }
+                }
+            }
+            $status = Require-Control $window 'batchPlanStatus'
+            Assert-Check ($status.Current.Name -eq '2 Quellen · 1 Zielkonflikt') 'Die Vorprüfung zeigt falsche Mengen an.'
+            $firstOutput = Join-Path $inputs 'Stapel A-markdown'
+            Assert-Check (![IO.Directory]::Exists($firstOutput)) 'Die Vorprüfung hat bereits eine Ausgabe angelegt.'
+            Save-WindowPng $window $app (Join-Path $evidence "$action-plan.png")
+            Invoke-Control $window $action
+            [void](Wait-Observation $app 'Ergebnisse des vorgeprüften Stapels' { Find-Control $main 'batchResults' })
+            Assert-Check ([IO.File]::ReadAllText($marker) -eq 'Belegtes Ziel') 'Das belegte Ziel wurde verändert.'
+            $md = @(Get-ChildItem -LiteralPath $inputs -File -Recurse -Filter '*.md')
+            $expected = if ($action -eq 'batchPlanSkip') { 1 } else { 2 }
+            Assert-Check ($md.Count -eq $expected) 'Falsche Anzahl an Ausgaben nach der Vorprüfung.'
+            Assert-Check (@($md | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains('Alpha') }).Count -eq 1) 'Die freie Ausgabe fehlt.'
+            if ($action -eq 'batchPlanRename') {
+                Assert-Check (@($md | Where-Object {
+                    $_.DirectoryName -ne $blocked -and [IO.File]::ReadAllText($_.FullName).Contains('Beta')
+                }).Count -eq 1) 'Die Ausgabe am Alternativziel fehlt.'
+            }
+        }
+        finally {
+            try { Close-OwnedApp $app }
+            finally { $app.Dispose() }
+        }
+    }
+}
+
+function Test-LargePreview {
+    param($App, $Main, $Variant, $Documents, $Labels)
+    Invoke-Control $Main 'resetConversion'
+    $source = Join-Path $Documents 'Large preview.csv'
+    $target = Join-Path $Documents 'Large preview-markdown\Large preview.md'
+    $tail = 'LastPreviewRowNeedle'
+    $lines = @('Name,Value') + @(1..15000 | ForEach-Object { "Fixture row $_ with enough content for paging,17" }) + @("$tail,789")
+    [IO.File]::WriteAllLines($source, [string[]]$lines, [Text.UTF8Encoding]::new($false))
+    $sourceHash = (Get-FileHash -LiteralPath $source).Hash
+    Select-DialogFile $App $Main 'chooseDocuments' $source
+    [void](Wait-Observation $App 'konvertierte große Vorschauquelle' { Find-Control $Main 'showPreview' })
+    Assert-Check ((Get-Item -LiteralPath $target).Length -gt 3 * 256KB) 'Die Vorschaufixture ist zu klein.'
+    Assert-Check (([IO.File]::ReadAllText($target)).Contains($tail)) 'Die Konvertierung hat die letzte Zeile verloren.'
+    Invoke-Control $Main 'showPreview' $Labels.preview
+    $preview = Wait-Observation $App 'Vorschau der großen Markdown-Datei' { Find-Window $App 'previewWindow' }
+    $first = Wait-Observation $App 'sichtbarer erster Ausschnitt' {
+        $range = Find-Control $preview 'previewExcerptRange'
+        if ($range -and !$range.Current.IsOffscreen -and $range.Current.Name) { $range.Current.Name }
+    }
+    Invoke-Control $preview 'nextPreviewExcerpt'
+    $second = Wait-Observation $App 'Anderer Ausschnitt nach Weiter' {
+        $range = Find-Control $preview 'previewExcerptRange'
+        if ($range -and $range.Current.Name -ne $first) { $range.Current.Name }
+    }
+    Invoke-Control $preview 'previousPreviewExcerpt'
+    [void](Wait-Observation $App 'Erster Ausschnitt nach Zurück' {
+        (Find-Control $preview 'previewExcerptRange').Current.Name -eq $first
+    })
+    $searchBox = Wait-Observation $App 'wieder aktivierte Suche nach Ausschnittwechsel' {
+        $control = Find-Control $preview 'previewSearch'
+        if ($control -and $control.Current.IsEnabled) { $control }
+    }
+    $field = Get-Pattern $searchBox ([System.Windows.Automation.ValuePattern]::Pattern)
+    $field.SetValue($tail)
+    [void](Wait-Observation $App 'Suchaktion für lange Markdown-Datei' {
+        $next = Find-Control $preview 'nextPreviewMatch'
+        $next -and $next.Current.IsEnabled
+    })
+    Invoke-Control $preview 'nextPreviewMatch'
+    [void](Wait-Observation $App 'Suchtreffer im letzten Ausschnitt' {
+        $raw = Find-Control -Window $preview -Name $Labels.raw
+        if (!$raw -or $raw.Current.IsOffscreen) { return $false }
+        $value = (Get-Pattern $raw ([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value
+        $value.Contains($tail) -and $value.Length -le 256KB -and
+            (Find-Control $preview 'previewExcerptRange').Current.Name -notin @($first, $second)
+    })
+    Save-WindowPng $preview $App (Join-Path $evidence "$Variant-large-excerpt.png")
+    Invoke-Control $preview 'closePreview'
+    Assert-Check ((Get-FileHash -LiteralPath $source).Hash -eq $sourceHash) 'Die große Vorschau hat die Quelldatei verändert.'
+}
+
+function Test-ProfileComparison {
+    param($App, $Main, $Variant)
+    Invoke-Control $Main 'manageProfiles'
+    $profiles = Wait-Observation $App 'Profilverwaltung für Vergleich' { Find-Window $App 'profilesWindow' }
+    $name = Get-Pattern (Require-Control $profiles 'newProfileName') ([System.Windows.Automation.ValuePattern]::Pattern)
+    $name.SetValue('Profile Comparison')
+    Invoke-Control $profiles 'profileCreate'
+    [void](Wait-Observation $App 'gespeichertes Vergleichsprofil' {
+        $export = Find-Control $profiles 'profileExport'
+        $export -and $export.Current.IsEnabled
+    })
+    (Get-Pattern $profiles ([System.Windows.Automation.WindowPattern]::Pattern)).Close()
+    [void](Wait-Observation $App 'gewähltes Vergleichsprofil' {
+        $picker = Find-Control $Main 'conversionProfile'
+        if (!$picker -or !$picker.Current.IsEnabled) { return $false }
+        $selected = (Get-Pattern $picker ([System.Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection()
+        $selected.Count -eq 1 -and $selected[0].Current.Name -eq 'Profile Comparison'
+    })
+    Assert-Focus $Main $App 'outputLayout'
+    $handle = Get-OwnedHwnd $Main $App
+    [void][PmtDesktopNative]::PostMessage($handle, 256, [IntPtr]35, [IntPtr]1)
+    [void][PmtDesktopNative]::PostMessage($handle, 257, [IntPtr]35, [IntPtr](-1073741823))
+    [void](Wait-Observation $App 'Textbundle als geänderte Ausgabe' {
+        $picker = Require-Control $Main 'outputLayout'
+        $selected = (Get-Pattern $picker ([System.Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection()
+        $selected.Count -eq 1 -and $selected[0].Current.Name -eq 'Textbundle'
+    })
+    $expand = Get-Pattern (Require-Control $Main 'conversionOptions') ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    $report = Wait-Observation $App 'Berichtsoption als zweiter Vergleichswert' { Find-Control $Main 'conversionReport' }
+    (Get-Pattern $report ([System.Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    $expand.Collapse()
+
+    Invoke-Control $Main 'manageProfiles'
+    $profiles = Wait-Observation $App 'Profilverwaltung nach Änderungen' { Find-Window $App 'profilesWindow' }
+    Invoke-Control $profiles 'profileCompare'
+    $comparison = Wait-Observation $App 'Profilvergleich' { Find-Window $App 'profileComparisonWindow' }
+    $label = if ($Variant.StartsWith('de-')) { 'Gespeicherten Wert für Ausgabe übernehmen' } else { 'Use saved value for Output' }
+    $restore = Wait-Observation $App 'gezielte Wiederherstellung des Ausgabeformats' { Find-Control -Window $comparison -Name $label }
+    (Get-Pattern $restore ([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    Invoke-Control $comparison 'closeProfileComparison'
+    [void](Wait-Observation $App 'Rückkehr zur Profilverwaltung' { $profiles.Current.IsEnabled })
+    (Get-Pattern $profiles ([System.Windows.Automation.WindowPattern]::Pattern)).Close()
+    [void](Wait-Observation $App 'wiederhergestelltes Ausgabeformat' {
+        $picker = Find-Control $Main 'outputLayout'
+        if (!$picker -or !$picker.Current.IsEnabled) { return $false }
+        $selected = (Get-Pattern $picker ([System.Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection()
+        $selected.Count -eq 1 -and $selected[0].Current.Name -ne 'Textbundle'
+    })
+    $expand = Get-Pattern (Require-Control $Main 'conversionOptions') ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    $report = Wait-Observation $App 'weiterhin geänderte Berichtsoption' { Find-Control $Main 'conversionReport' }
+    Assert-Check ((Get-Pattern $report ([System.Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq 'On') 'Beim Wiederherstellen der Ausgabe wurde ein weiterer Wert geändert.'
+    $expand.Collapse()
+    Invoke-Control $Main 'resetProfileOptions'
+    [void](Wait-Observation $App 'zurückgesetzte Profiländerungen' {
+        $reset = Find-Control $Main 'resetProfileOptions'
+        !$reset -or $reset.Current.IsOffscreen
+    })
+}
+
+function Test-Workspace {
+    param($App, $Main, $Variant, $Documents, $Labels)
+    $resultList = Get-Pattern (Require-Control $Main 'batchResults') ([System.Windows.Automation.GridPattern]::Pattern)
+    Assert-Check ($resultList.Current.RowCount -eq 1) 'Ein Ergebnis erwartet.'
+    $search = Get-Pattern (Require-Control $Main 'resultSearch') ([System.Windows.Automation.ValuePattern]::Pattern)
+    $search.SetValue('NoResult')
+    [void](Wait-Observation $App 'leere Ergebnisliste nach Suche' { $resultList.Current.RowCount -eq 0 })
+    $search.SetValue('')
+    [void](Wait-Observation $App 'Ergebnisliste nach Suchreset' { $resultList.Current.RowCount -eq 1 })
+    Assert-Focus $Main $App 'resultFilter'
+    $handle = Get-OwnedHwnd $Main $App
+    [void][PmtDesktopNative]::PostMessage($handle, 256, [IntPtr]35, [IntPtr]1)
+    [void][PmtDesktopNative]::PostMessage($handle, 257, [IntPtr]35, [IntPtr](-1073741823))
+    [void](Wait-Observation $App 'Erfolg durch Fehlerfilter ausgeblendet' { $resultList.Current.RowCount -eq 0 })
+    [void][PmtDesktopNative]::PostMessage($handle, 256, [IntPtr]36, [IntPtr]1)
+    [void][PmtDesktopNative]::PostMessage($handle, 257, [IntPtr]36, [IntPtr](-1073741823))
+    [void](Wait-Observation $App 'Ergebnisliste nach Statusreset' { $resultList.Current.RowCount -eq 1 })
+    Save-WindowPng $Main $App (Join-Path $evidence "$Variant-result.png")
+
+    $focus = Find-Control $Main 'showPreview'
+    if ($null -eq $focus -or $focus.Current.IsOffscreen) {
+        # Nach einem Suchreset kann dieselbe Zeile erneut gewählt werden.
+        $cell = $resultList.GetItem(0, 0)
+        $parent = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cell)
+        (Get-Pattern $parent ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    }
+    Invoke-Control $Main 'showPreview' $Labels.preview
+    $preview = Wait-Observation $App $Labels.previewTitle { Find-Window $App 'previewWindow' }
+    [void](Assert-WindowGeometry $preview $App 850 500)
+    [void](Wait-Observation $App 'formatierte Vorschau' {
+        $mode = Find-Control $preview 'togglePreviewMode'
+        $mode -and $mode.Current.IsEnabled
+    })
+    Save-WindowPng $preview $App (Join-Path $evidence "$Variant-preview.png")
+    Invoke-Control $preview 'closePreview'
+    [void](Wait-Observation $App 'geschlossene Vorschau' { $null -eq (Find-Window $App 'previewWindow') })
+
+    Invoke-Control $Main 'resetConversion'
+    $hwnd = Get-OwnedHwnd $Main $App
+    $scale = [PmtDesktopNative]::GetDpiForWindow($hwnd) / 96.0
+    # Größe am eigenen Fenster prüfen, auch wenn dessen UIA-Transformanbieter
+    # nach der Rückkehr aus einem modalen Fenster kein Resize meldet.
+    Assert-Check ([PmtDesktopNative]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0,
+        [int](640 * $scale), [int](502 * $scale), 0x16)) 'Das Testfenster konnte nicht verkleinert werden.'
+    [void](Wait-Observation $App 'kompaktes Hauptfenster' { $Main.Current.BoundingRectangle.Width -le 645 * $scale })
+    $expand = Get-Pattern (Require-Control $Main 'conversionOptions') ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    foreach ($id in @('chooseDocuments', 'conversionProfile', 'outputLayout')) {
+        $control = Require-Control $Main $id
+        Assert-Check (!$control.Current.IsOffscreen -and $Main.Current.BoundingRectangle.Contains($control.Current.BoundingRectangle)) "Bei aufgeklappten Optionen liegt $id außerhalb der Arbeitsfläche."
+    }
+    Test-TablePicker $Main $App $Labels
+    Save-WindowPng $Main $App (Join-Path $evidence "$Variant-options.png")
+    $expand.Collapse()
+    Save-WindowPng $Main $App (Join-Path $evidence "$Variant-start.png")
+
+    Invoke-Control $Main 'receiptWorkspace'
+    [void](Wait-Observation $App 'sichtbarer Belegbereich' {
+        $extract = Find-Control $Main 'chooseReceipt'
+        $extract -and !$extract.Current.IsOffscreen
+    })
+    Assert-Check ($null -eq (Find-Control $Main 'chooseDocuments')) 'Die Dateiauswahl bleibt im Belegbereich sichtbar.'
+    Save-WindowPng $Main $App (Join-Path $evidence "$Variant-receipts.png")
+    Invoke-Control $Main 'convertWorkspace'
+    [void](Wait-Observation $App 'zurück zur Umwandlung' { Find-Control $Main 'chooseDocuments' })
+
+    Invoke-Control $Main 'showConversionQueue'
+    $queue = Wait-Observation $App 'Warteschlange' { Find-Window $App 'conversionQueueWindow' }
+    Invoke-Control $queue 'pauseConversionQueue'
+    Invoke-Control $queue 'closeConversionQueue'
+    [void](Wait-Observation $App 'geschlossene Warteschlange' { $null -eq (Find-Window $App 'conversionQueueWindow') })
+    $queued = Join-Path $Documents 'Enqueued.csv'
+    [IO.File]::WriteAllText($queued, "Key,Value`r`nQueued,789")
+    Select-DialogFile $App $Main 'chooseDocuments' $queued
+    $expected = Join-Path $Documents 'Enqueued-markdown\Enqueued.md'
+    Assert-Check (![IO.File]::Exists($expected)) 'Die pausierte Warteschlange hat bereits umgewandelt.'
+    $output = Require-Control $Main 'outputLayout'
+    $output.SetFocus()
+    $target = Get-OwnedHwnd $Main $App
+    [void][PmtDesktopNative]::PostMessage($target, 256, [IntPtr]35, [IntPtr]1)
+    [void][PmtDesktopNative]::PostMessage($target, 257, [IntPtr]35, [IntPtr](-1073741823))
+    [void](Wait-Observation $App 'Ausgabeformat für neue Aufträge geändert' {
+        $item = (Get-Pattern $output ([System.Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection()
+        $item.Count -eq 1 -and $item[0].Current.Name -eq 'Textbundle'
+    })
+    Invoke-Control $Main 'showConversionQueue'
+    $queue = Wait-Observation $App 'Warteschlange mit Auftrag' { Find-Window $App 'conversionQueueWindow' }
+    $waiting = Require-Control $queue 'pendingConversionJobs'
+    [void](Wait-Observation $App 'eingereihter CSV-Auftrag' { Find-Control $waiting 'pendingConversionJob0' })
+    Save-WindowPng $queue $App (Join-Path $evidence "$Variant-queue.png")
+    Invoke-Control $queue 'pauseConversionQueue'
+    [void](Wait-Observation $App 'Ausgabe mit eingefrorenem Format' { [IO.File]::Exists($expected) })
+    Assert-Check (([IO.File]::ReadAllText($expected)).Contains('789')) 'Warteschlange hat falschen Inhalt ausgegeben.'
+    Assert-Check (![IO.Directory]::Exists((Join-Path $Documents 'Enqueued.textbundle'))) 'Der wartende Auftrag hat das geänderte Ausgabeformat übernommen.'
+    Invoke-Control $queue 'closeConversionQueue'
+}
+
 function Test-BatchRetry {
     $base = Join-Path $privateRun 'retry'
     $first = Join-Path $base 'First'
@@ -1031,7 +1388,7 @@ function Test-BatchRetry {
         [void](Wait-Observation $app 'Auftrag wiederholbar' { Find-Control $main 'retryConversion' })
         $message = Find-Control -Window $main -Name 'Konvertierungsfehler'
         $detail = (Get-Pattern $message ([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value
-        Assert-Check ($detail -like 'Keine unterstützten Dokumente im Ordner:*Second*') 'Falsche Ordnerdiagnose.'
+        Assert-Check ($detail -like 'Keine unterstützten Dokumente im Ordner:*Second*') "Falsche Ordnerdiagnose: $detail"
         [IO.File]::WriteAllText((Join-Path $second 'B.csv'), "Name,Value`nBeta,17`n")
         $blocked = [IO.Directory]::CreateDirectory((Join-Path $second 'B-markdown'))
         Invoke-Control $main 'retryConversion'
@@ -1048,10 +1405,9 @@ function Test-BatchRetry {
             [void](Wait-Observation $app 'Wiederholung nach Schreibfehler' {
                 $list = Find-Control $main 'batchResults'
                 if (!$list -or !(Find-Control $main 'retryFailedInputs')) { return $false }
-                $rows = $list.FindAll([System.Windows.Automation.TreeScope]::Children,
-                    [System.Windows.Automation.Condition]::TrueCondition)
-                $rows.Count -eq 2 -and $rows[0].Current.Name -like 'A.csv.*' -and
-                    $rows[1].Current.Name -like 'B.csv.*Settings*'
+                $grid = Get-Pattern $list ([System.Windows.Automation.GridPattern]::Pattern)
+                $grid.Current.RowCount -eq 2 -and
+                    (Find-Control $main 'resultCount').Current.Name -eq '2 / 2'
             })
             Save-WindowPng $main $app (Join-Path $evidence 'de-retry.png')
         }
@@ -1105,6 +1461,12 @@ function Test-Language {
         Assert-Check ($app.SessionId -eq $session) 'Der Testprozess läuft in einer anderen Sitzung.'
         $main = Wait-Observation $app 'Hauptfenster' { Find-Window $app 'mainWindow' }
         $mainGeometry = Assert-WindowGeometry $main $app 550 440
+        foreach ($id in @('conversionProfile', 'chooseDestination', 'outputLayout', 'receiptWorkspace')) {
+            [void](Wait-Observation $app "sichtbarer Hauptfensterbereich $id" {
+                $control = Find-Control $main $id
+                $control -and !$control.Current.IsOffscreen -and $main.Current.BoundingRectangle.Contains($control.Current.BoundingRectangle)
+            })
+        }
         [void](Wait-Observation $app $Labels.subtitle { Find-Control -Window $main -Name $Labels.subtitle })
         if ($SelectionProfileOnly) {
             $savedProfile = Test-SelectionProfile $app $main $variant $documents $settings
@@ -1129,6 +1491,15 @@ function Test-Language {
         $markdown = [IO.File]::ReadAllText($results[0].FullName, $utf8)
         foreach ($text in @('DeskSmokeNeedle', 'Other row', '42', '17')) {
             Assert-Check ($markdown.Contains($text)) "Das Markdown enthält '$text' nicht."
+        }
+        if ($LargePreviewOnly) {
+            Test-LargePreview $app $main $variant $documents $Labels
+            return [ordered]@{ language = $Language; appearance = $Appearance; largePreview = $true; ok = $true }
+        }
+        if ($WorkspaceOnly) {
+            if ($RequireProfileCompare) { Test-ProfileComparison $app $main $variant }
+            Test-Workspace $app $main $variant $documents $Labels
+            return [ordered]@{ language = $Language; appearance = $Appearance; workspace = $true; ok = $true }
         }
         if ($SelectionFixtures) {
             Invoke-Control $main 'resetConversion' $Labels.reset
@@ -1286,7 +1657,7 @@ function Test-Language {
         Select-DialogFile $app $main 'chooseDocuments' $broken
         [void](Wait-Observation $app $Labels.failure { Find-Control -Window $main -Name $Labels.failure })
         [void](Require-Control $main 'retryConversion')
-        [void](Require-Control $main 'alternativeDestination')
+        Assert-Check ($null -eq (Find-Control $main 'alternativeDestination')) 'Ein Formatfehler bietet eine unpassende Zielauswahl an.'
         $errorBox = Find-Control -Window $main -Name $Labels.error
         $detail = (Get-Pattern $errorBox ([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value
         Assert-Check ($detail.StartsWith($Labels.unsupported) -and $detail.EndsWith('broken.xlsx')) 'Sprache oder Pfad in der Fehlerbeschreibung falsch.'
@@ -1304,6 +1675,15 @@ function Test-Language {
         $main = Wait-Observation $app 'Hauptfenster mit Stapel' { Find-Window $app 'mainWindow' }
         [void](Wait-Observation $app 'Stapel ohne Profil' { Find-Control $main 'batchResults' })
         Assert-BatchOutput $casePath
+        $resultList = Get-Pattern (Require-Control $main 'batchResults') ([System.Windows.Automation.GridPattern]::Pattern)
+        Assert-Check ($resultList.Current.RowCount -eq 2) 'Die Ergebnisliste hat eine falsche Zeilenzahl.'
+        $resultSearch = Get-Pattern (Require-Control $main 'resultSearch') ([System.Windows.Automation.ValuePattern]::Pattern)
+        $resultSearch.SetValue('Stapel B')
+        [void](Wait-Observation $app 'ein gefiltertes Ergebnis' { $resultList.Current.RowCount -eq 1 })
+        $resultSearch.SetValue('Kein Ergebnis')
+        [void](Wait-Observation $app 'leere Ergebnisliste' { $resultList.Current.RowCount -eq 0 })
+        $resultSearch.SetValue('')
+        [void](Wait-Observation $app 'alle Ergebnisse nach Suchreset' { $resultList.Current.RowCount -eq 2 })
         Save-WindowPng $main $app (Join-Path $evidence "$variant-documents.png")
         Invoke-Control $main 'resetConversion'
         [void](Wait-Observation $app 'Dateiauswahl nach Stapel' { Find-Control $main 'chooseDocuments' })
@@ -1363,7 +1743,7 @@ $labelsDe = @{
     compare = 'Vergleichen'; comparisonTitle = 'Quelle und Ergebnis vergleichen'; verified = 'Die Quellbytes stimmen mit der Konvertierung überein.'
     changed = 'Quelle oder Ordner wurde geändert. Bitte erneut prüfen.'; mismatch = 'Die Quelldatei wurde geändert.'
     recheck = 'Erneut prüfen'; sections = 'Quellabschnitt'; kind = 'Diagnoseart'
-    reset = 'Weiteres Dokument'; choose = 'Dokument auswählen…'
+    reset = 'Weiteres Dokument'; choose = 'Dateien auswählen…'
 }
 $labelsEn = @{
     language = 'English'; light = 'Light'; dark = 'Dark'
@@ -1378,7 +1758,7 @@ $labelsEn = @{
     compare = 'Compare'; comparisonTitle = 'Compare source and result'; verified = 'Source bytes match the conversion.'
     changed = 'Source or folder changed. Recheck the comparison.'; mismatch = 'The source file has changed.'
     recheck = 'Recheck'; sections = 'Source section'; kind = 'Diagnostic kind'
-    reset = 'Convert Another'; choose = 'Choose Document…'
+    reset = 'Convert Another'; choose = 'Choose Files…'
 }
 
 $resolvedExe = (Get-Item -LiteralPath $AppExe).FullName
@@ -1416,7 +1796,9 @@ try {
         }
     }
     else {
-        if (!$SelectionFixtures -and !$SelectionProfileOnly) { Test-BatchRetry }
+        if (!$SelectionFixtures -and !$SelectionProfileOnly -and !$WorkspaceOnly -and !$LargePreviewOnly) { Test-BatchRetry }
+        if ($RequireBatchPlan) { Test-BatchPlan }
+        if ($RequireRunningPause) { Test-RunningBatchPause }
         $cases = foreach ($mode in @('light', 'dark')) {
             if ($Theme -ne 'both' -and $Theme -ne $mode) { continue }
             Test-Language 'de' $labelsDe $mode

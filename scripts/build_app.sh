@@ -28,7 +28,9 @@ root_cli="$project_root/poormans-text"
 cd "$project_root"
 build_arguments=(--build-system swiftbuild --configuration "$build_configuration")
 if [ "$build_configuration" = "release" ]; then
-    build_arguments+=(--arch arm64 --arch x86_64)
+    # App und einzeln kopierbare CLI enthalten je einen eigenen Kern.
+    # Bei der Universal-Ausgabe fällt der Größenunterschied vierfach an.
+    build_arguments+=(--arch arm64 --arch x86_64 -Xswiftc -Osize)
 fi
 
 swift build "${build_arguments[@]}" --product PoorMansTextApp

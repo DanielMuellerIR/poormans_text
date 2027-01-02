@@ -6,14 +6,21 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("CLIInstallDeclined") private var cliInstallDeclined = false
-    @AppStorage("PandocInstallDeclined") private var pandocInstallDeclined = false
     @State private var activeSheet: Sheet?
     @State private var previewPresentationID: UUID?
     @State private var activeOffer: InstallOffer?
     @State private var activeAlert: InstallAlert?
     @State private var isDropTargeted = false
     @State private var collectionQuery = ""
+    @State var showsOptions = false
+    @State private var showsQueue = false
+    @State private var pendingInstall: ToolRequest?
+    private enum ToolRequest { case commandLine, pandoc }
+    @State private var showsFormats = false
+    @State private var showsReceipts = false
+    @State private var initialDiagnostic: Int?
+    @State private var selectedBatchIDs: Set<String> = []
+    @State private var showDetails = false
 
     private enum PreviewMode {
         case preview
@@ -48,12 +55,14 @@ struct ContentView: View {
     private enum InstallAlert {
         case pandocInstalled
         case pandocFailed(String)
+        case commandLineInstalled
         case commandLineFailed(String)
 
         var title: LocalizedStringKey {
             switch self {
             case .pandocInstalled: "Pandoc Installed"
             case .pandocFailed: "Pandoc Installation Failed"
+            case .commandLineInstalled: "Command-Line Tool Installed"
             case .commandLineFailed: "Command-Line Installation Failed"
             }
         }
@@ -70,32 +79,122 @@ struct ContentView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                header
-                ProfileControls(model: model)
-                ConversionOptionsView(
-                    settings: model.settings,
-                    acceptsNewDocuments: model.acceptsNewDocuments,
-                    chooseDestinationFolder: model.chooseDestinationFolder
-                )
-                dropArea
-                footer
+        GeometryReader { area in
+            VStack(spacing: 12) {
+                if (model.isConverting && model.acceptsQueuedFiles) || !model.pendingJobs.isEmpty
+                    || !model.previousJobs.isEmpty
+                {
+                    HStack {
+                        if model.acceptsQueuedFiles {
+                            Button("Add Files…") { model.chooseQueuedFiles() }
+                                .help(
+                                    "Add files or folders with the current settings. You can also drop files here."
+                                )
+                        }
+                        Spacer()
+                        if model.queuePaused { Text("Paused").foregroundStyle(.secondary) }
+                        Button {
+                            showsQueue = true
+                        } label: {
+                            Label(
+                                String(
+                                    format: NSLocalizedString("Queue (%d)", comment: ""),
+                                    model.pendingJobs.count),
+                                systemImage: "list.bullet")
+                        }.help("Reorder, pause or remove waiting jobs and inspect earlier results.")
+                    }
+                }
+                if showsOptions, case .idle = model.state {
+                    ConversionOptionsView(
+                        settings: model.settings,
+                        acceptsNewDocuments: model.acceptsNewDocuments,
+                        chooseDestinationFolder: model.chooseDestinationFolder,
+                        done: { showsOptions = false })
+                } else {
+                    if case .batchFinished(let items) = model.state {
+                        finishedBatch(items, wide: area.size.width >= 1_000)
+                    } else if case .idle = model.state {
+                        ViewThatFits(in: .vertical) {
+                            startPane
+                            ScrollView { startPane }
+                        }
+                    } else {
+                        ScrollView {
+                            dropArea.frame(minHeight: max(0, area.size.height - 44))
+                        }
+                    }
+                }
             }
-            .padding(32)
-            .frame(maxWidth: .infinity)
+            .padding(18)
+            .frame(width: area.size.width, height: area.size.height)
+            .background(Color(nsColor: .windowBackgroundColor))
         }
         .frame(minWidth: 560, minHeight: 430)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(nsColor: .windowBackgroundColor),
-                    Color.accentColor.opacity(0.06),
-                ],
-                startPoint: .top,
-                endPoint: .bottomTrailing
-            )
-        )
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("Task", selection: $showsReceipts) {
+                    Text("Convert").tag(false)
+                    Text("Receipts").tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .disabled(!idle || showsOptions)
+                .accessibilityIdentifier("documentTask")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showsFormats = true
+                } label: {
+                    Label("Formats and Tools", systemImage: "info.circle")
+                }
+                .help("Check which formats are available and install optional tools.")
+                .disabled(!idle || showsOptions)
+                .accessibilityIdentifier("formatCatalog")
+            }
+        }
+        .onChange(of: model.isConverting) { started in
+            if started {
+                selectedBatchIDs = []
+                showsOptions = false
+                showsReceipts = false
+                showDetails = false
+            }
+        }
+        .onChange(of: model.preflight != nil) { if $0 { showsQueue = false } }
+        .sheet(isPresented: $showsQueue) { ConversionQueueView().environmentObject(model) }
+        .sheet(
+            isPresented: Binding(
+                get: { model.preflight != nil && !showsQueue },
+                set: {
+                    if !$0 && !showsQueue { model.decidePlan(.cancel) }
+                })
+        ) {
+            if let plan = model.preflight {
+                BatchPlanView(plan: plan, decide: model.decidePlan)
+            }
+        }
+        .sheet(
+            isPresented: $showsFormats,
+            onDismiss: {
+                switch pendingInstall {
+                case .commandLine: prepareCLIInstallationOffer()
+                case .pandoc: preparePandocOffer()
+                case nil: break
+                }
+                pendingInstall = nil
+            }
+        ) {
+            FormatCatalogView(
+                pandoc: {
+                    pendingInstall = .pandoc
+                    showsFormats = false
+                },
+                commandLine: {
+                    pendingInstall = .commandLine
+                    showsFormats = false
+                })
+        }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .preview(let mode, let id):
@@ -107,11 +206,6 @@ struct ContentView: View {
         }
         .onChange(of: previewAvailable) { available in
             if !available, !previewAvailable, case .preview = activeSheet { activeSheet = nil }
-        }
-        .task {
-            preparePandocOffer()
-            // Pro Start erscheint nur ein Angebot. Wenn Pandoc fehlt, hat es Vorrang.
-            if activeOffer == nil { prepareCLIInstallationOffer() }
         }
         .confirmationDialog(
             activeOffer?.title ?? "",
@@ -129,14 +223,7 @@ struct ContentView: View {
             case .commandLine:
                 Button("Install") { installCLI() }
             }
-            Button("Later", role: .cancel) { activeOffer = nil }
-            Button("Don't Ask Again") {
-                switch offer {
-                case .pandoc: pandocInstallDeclined = true
-                case .commandLine: cliInstallDeclined = true
-                }
-                activeOffer = nil
-            }
+            Button("Cancel", role: .cancel) { activeOffer = nil }
         } message: { offer in
             switch offer {
             case .pandoc(let installation):
@@ -150,13 +237,15 @@ struct ContentView: View {
         .alert(activeAlert?.title ?? "", isPresented: isShowingInstallAlert, presenting: activeAlert) {
             alert in
             switch alert {
-            case .pandocInstalled: Button("OK") { activeAlert = nil }
+            case .commandLineInstalled, .pandocInstalled: Button("OK") { activeAlert = nil }
             case .pandocFailed, .commandLineFailed: Button("OK", role: .cancel) { activeAlert = nil }
             }
         } message: { alert in
             switch alert {
             case .pandocInstalled:
                 Text("Pandoc is ready to use.")
+            case .commandLineInstalled:
+                Text("You can use poormans-text in Terminal.")
             case .pandocFailed(let message), .commandLineFailed(let message):
                 Text(message)
             }
@@ -192,7 +281,9 @@ struct ContentView: View {
             if let preview = model.preview, let result = model.selectedOutput {
                 switch mode {
                 case .preview: MarkdownPreviewPane(preview: preview, result: result)
-                case .comparison: ConversionComparisonPane(preview: preview, result: result)
+                case .comparison:
+                    ConversionComparisonPane(
+                        preview: preview, result: result, initialDiagnostic: initialDiagnostic)
                 }
             } else {
                 ProgressView("Loading preview…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -212,7 +303,8 @@ struct ContentView: View {
         )
     }
 
-    private func presentPreview(_ mode: PreviewMode) {
+    private func presentPreview(_ mode: PreviewMode, diagnostic: Int? = nil) {
+        initialDiagnostic = diagnostic
         model.loadPreview()
         guard previewAvailable else { return }
         let id = UUID()
@@ -233,26 +325,79 @@ struct ContentView: View {
         closePreview(id: id)
     }
 
-    private var header: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "doc.richtext.fill")
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(ProductInfo.name)
-                    .font(.title.bold())
-                Text("Convert files to Markdown")
-                    .foregroundStyle(.secondary)
+    private var startPane: some View {
+        VStack(spacing: 12) {
+            if showsReceipts && !model.isInstallingPandoc {
+                Spacer()
+                Image(systemName: "doc.viewfinder").font(.system(size: 38)).foregroundStyle(.tint)
+                Text("Read fields from PDF receipts").font(.title2.bold())
+                Text("Mark fields on a sample PDF or use a saved template for several receipts.")
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                HStack {
+                    Button("Create Template…") { chooseReceiptPDF(openWindow: openWindow) }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    Button("Apply Template…") { openWindow(id: "receipt-batch") }
+                }.controlSize(.large)
+                Spacer()
+            } else {
+                dropArea
+                if !model.isInstallingPandoc {
+                    HStack(spacing: 22) {
+                        Button {
+                            guard model.acceptsNewDocuments, let input = AppModel.chooseSelectionDocument()
+                            else { return }
+                            activeSheet = .contentSelection(ContentSelectionTicket(input: input))
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading) {
+                                    Text("Select Parts…").fontWeight(.medium)
+                                    Text("Pages, sheets, slides, chapters").font(.caption).foregroundStyle(
+                                        .secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "checklist").foregroundStyle(.tint).font(.title2)
+                            }
+                        }.accessibilityIdentifier("selectionChoose")
+                        Button {
+                            model.pasteRichText()
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading) {
+                                    Text("Paste  ⌘V").fontWeight(.medium)
+                                    Text("Text or image").font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "doc.on.clipboard").foregroundStyle(.tint).font(.title2)
+                            }
+                        }.accessibilityIdentifier("clipboardPaste")
+                    }.buttonStyle(.plain).disabled(!model.acceptsNewDocuments)
+                    if let message = model.actionMessage {
+                        Text(message).font(.callout).textSelection(.enabled)
+                    }
+                    Divider()
+                    DestinationControls(
+                        settings: model.settings, chooseDestinationFolder: model.chooseDestinationFolder)
+                    HStack {
+                        ProfileControls(model: model)
+                        Spacer(minLength: 4)
+                        Button {
+                            showsOptions = true
+                        } label: {
+                            Label("Options…", systemImage: "slider.horizontal.3")
+                        }.accessibilityIdentifier("conversionOptions")
+                    }.disabled(!model.acceptsNewDocuments)
+                }
             }
-
-            Spacer()
         }
     }
 
+    private var idle: Bool {
+        if case .idle = model.state { return !model.isInstallingPandoc }
+        return false
+    }
+
     private var dropArea: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 11) {
             stateContent
             // Dateien aus Dock oder Doppelklick, die wegen laufender Arbeit
             // nicht angenommen wurden: sichtbar in jedem Zustand, nicht nur
@@ -285,16 +430,18 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(28)
+        .padding(idle ? 17 : 6)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(isDropTargeted ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.035))
+                .fill(
+                    isDropTargeted ? Color.accentColor.opacity(0.13) : Color.primary.opacity(idle ? 0.025 : 0)
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(
-                    isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.45),
-                    style: StrokeStyle(lineWidth: 2, dash: [8, 7])
+                    isDropTargeted ? Color.accentColor : Color.accentColor.opacity(idle ? 0.48 : 0),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])
                 )
         )
         .animation(.easeInOut(duration: 0.16), value: isDropTargeted)
@@ -329,33 +476,18 @@ struct ContentView: View {
                 .disabled(model.isCancellingPandocInstallation)
             } else {
                 Image(systemName: "arrow.down.doc.fill")
-                    .font(.system(size: 45, weight: .medium))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-                Text("Drop documents, spreadsheets, PDFs, images, or a folder here")
-                    .font(.title3.bold())
+                    .font(.system(size: 38, weight: .medium)).foregroundStyle(.tint).accessibilityHidden(true)
+                Text("Drop files or a folder here").font(.title2.bold())
                 Text(
-                    "A new folder with Markdown and assets is created at the selected destination. A dropped folder is searched for supported documents."
+                    LocalizedStringKey(
+                        model.settings.values.showBatchPlan
+                            ? "Review batches before converting. Originals are preserved."
+                            : "Conversion starts immediately. Originals are preserved.")
                 )
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: 390)
-                HStack(spacing: 12) {
-                    Button("Choose Document…") { model.chooseDocument() }
-                        .keyboardShortcut(.defaultAction)
-                    Button("Select Content…") {
-                        guard model.acceptsNewDocuments, let input = AppModel.chooseSelectionDocument() else {
-                            return
-                        }
-                        activeSheet = .contentSelection(ContentSelectionTicket(input: input))
-                    }
-                    .accessibilityLabel("Select Content…").accessibilityIdentifier("selectionChoose")
-                }.controlSize(.large)
-                HStack(spacing: 12) {
-                    Button("Extract Receipt Data…") { chooseReceiptPDF(openWindow: openWindow) }
-                    Button("Apply Mask…") { openWindow(id: "receipt-batch") }
-                }
-                pasteControls
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Choose Files…") { model.chooseDocument() }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(!model.acceptsNewDocuments).keyboardShortcut(.defaultAction)
             }
 
         case .converting(let inputURL):
@@ -377,7 +509,9 @@ struct ContentView: View {
                     model.clipboardDraft == nil
                         ? "Markdown created"
                         : model.clipboardDraft?.source.isImage == true
-                            ? "Image ready to preview" : "Rich text ready to preview")
+                            ? "Image ready to preview"
+                            : model.clipboardDraft?.source.kind == .plainText
+                                ? "Text ready to preview" : "Rich text ready to preview")
             )
             .font(.title3.bold())
             Text(
@@ -390,26 +524,7 @@ struct ContentView: View {
             .textSelection(.enabled)
             Text(assetSummary(result))
                 .foregroundStyle(.secondary)
-            let warningMessages = result.warnings
-            if !warningMessages.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(warningMessages.enumerated()), id: \.offset) { _, warning in
-                            Label(
-                                ConversionWarning.displayText(
-                                    warning, german: Bundle.main.preferredLocalizations.first == "de"),
-                                systemImage: "exclamationmark.triangle.fill"
-                            )
-                            .font(.callout)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 110)
-            }
+            if !result.warnings.isEmpty { warnings(result) }
             if model.clipboardDraft != nil {
                 Button("Preview") { presentPreview(.preview) }
                     .accessibilityIdentifier("clipboardPreview")
@@ -420,7 +535,7 @@ struct ContentView: View {
                         LocalizedStringKey(
                             model.clipboardDraft?.source.isImage == true
                                 ? "Copy Recognized Text" : "Copy Markdown Only")
-                    ) { model.copyMarkdown() }
+                    ) { Task { await model.copyMarkdown() } }.disabled(model.isCopying)
                 }.controlSize(.large)
                 Text(
                     LocalizedStringKey(
@@ -475,36 +590,19 @@ struct ContentView: View {
             Text("The source documents are left unchanged.")
                 .foregroundStyle(.secondary)
             if !progress.finished.isEmpty {
-                batchList(progress.finished)
+                // Im Fortschritt nur die letzten Einträge aufbauen. Nach Abschluss
+                // ist die gesamte Liste mit Suche und Aktionen verfügbar.
+                ForEach(progress.finished.suffix(4)) { item in
+                    Label(
+                        item.input.lastPathComponent,
+                        systemImage: item.result == nil ? "exclamationmark.triangle" : "checkmark"
+                    )
+                    .lineLimit(1).font(.callout)
+                }
             }
 
-        case .batchFinished(let items):
-            let succeeded = items.filter { $0.result != nil }.count
-            Image(
-                systemName: succeeded == items.count
-                    ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-            )
-            .font(.system(size: 48))
-            .foregroundStyle(succeeded == items.count ? .green : .orange)
-            .accessibilityHidden(true)
-            Text(batchSummary(succeeded: succeeded, total: items.count))
-                .font(.title3.bold())
-            batchList(items)
-            if !model.failedInputs.isEmpty {
-                Button("Retry Failed Inputs") { model.retryFailed() }
-            }
-            resultActions
-            HStack {
-                Button("Show in Finder") {
-                    model.revealResult()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.selectedResult == nil)
-                Button("Convert More") {
-                    model.reset()
-                }
-            }
-            .controlSize(.large)
+        case .batchFinished:
+            EmptyView()
 
         case .copiedToClipboard(let outcome):
             Image(systemName: "doc.on.clipboard.fill")
@@ -543,39 +641,63 @@ struct ContentView: View {
 
         case .failed(let input, let message):
             Image(systemName: "xmark.octagon.fill")
-                .font(.system(size: 46))
-                .foregroundStyle(.red)
-                .accessibilityHidden(true)
-            if let input {
+                .font(.system(size: 32)).foregroundStyle(.red).accessibilityHidden(true)
+            Text("Conversion failed").font(.title3.bold())
+            if let input { Text(input.lastPathComponent).fontWeight(.medium).textSelection(.enabled) }
+            failureDetail(message, input: input, recovery: model.recovery)
+            if model.canRetryBatchPlanning {
                 HStack {
-                    Button("Retry") { model.retryFailed() }
-                    Button("Choose Another Name or Destination…") {
-                        model.chooseAlternativeDestination(for: input)
+                    if let input {
+                        Button("Show Original") { NSWorkspace.shared.activateFileViewerSelecting([input]) }
                     }
-                }
+                    Button("Retry") { model.retryFailed() }
+                }.disabled(!model.acceptsNewDocuments)
+            } else if let input {
+                recoveryActions(input, model.recovery)
             }
-            Text("Conversion failed")
-                .font(.title3.bold())
-            Text(message)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 430)
             HStack {
-                Button("Choose Document…") {
-                    model.chooseDocument()
-                }
-                .keyboardShortcut(.defaultAction)
-                // Solange Pandoc installiert wird, nimmt das Modell nichts an.
-                .disabled(model.isInstallingPandoc)
-                Button("Back") {
-                    model.reset()
+                Button("Choose Files…") { model.chooseDocument() }.disabled(!model.acceptsNewDocuments)
+                Button("Back") { model.reset() }.keyboardShortcut(.cancelAction)
+            }
+        }
+    }
+
+    private func failureDetail(_ message: String, input: URL?, recovery: ConversionRecovery?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(
+                input.map { message.replacingOccurrences(of: $0.path, with: $0.lastPathComponent) } ?? message
+            )
+            .lineLimit(showDetails ? nil : 2).textSelection(.enabled)
+            if input != nil {
+                DisclosureGroup("Technical details", isExpanded: $showDetails) {
+                    Text(verbatim: message).font(.caption.monospaced()).textSelection(.enabled)
                 }
             }
-            .controlSize(.large)
-            pasteControls
-        }
+        }.frame(maxWidth: 540)
+    }
+
+    @ViewBuilder private func recoveryActions(_ input: URL, _ category: ConversionRecovery?) -> some View {
+        HStack {
+            switch category {
+            case .destination:
+                Button("Use Free Name") { model.retryWithFreeName(input) }
+                    .help("Retries this file without replacing an existing folder.")
+                Button("Choose Another Name or Destination…") {
+                    model.chooseAlternativeDestination(for: input)
+                }
+            case .source:
+                Button("Show Original") { NSWorkspace.shared.activateFileViewerSelecting([input]) }
+            case .pandoc:
+                Button("Install Pandoc?") { preparePandocOffer() }
+            case .timeout:
+                Button("Retry with 30-Minute Limit") { model.retryWithExtendedTimeout(input) }
+            case .retry, nil:
+                EmptyView()
+            }
+            if category != .source {
+                Button("Retry") { model.retryFailed(only: input) }
+            }
+        }.disabled(!model.acceptsNewDocuments)
     }
 
     private var pasteControls: some View {
@@ -606,7 +728,13 @@ struct ContentView: View {
                 }
             }
         }
-        if let message = model.actionMessage {
+        if model.canRetryWithOCR {
+            Button("Try OCR in a New Folder") { model.retryWithOCR() }
+                .help("Recognize text locally in a separate result and keep the original conversion.")
+        }
+        if model.isCopying {
+            ProgressView("Copying Markdown…").controlSize(.small)
+        } else if let message = model.actionMessage {
             Text(message).font(.callout).textSelection(.enabled)
         }
     }
@@ -688,7 +816,7 @@ struct ContentView: View {
         Button("Open in Fastra") { model.openResultInFastra() }
     }
     @ViewBuilder private var inspectResultButtons: some View {
-        Button("Copy Markdown") { model.copyMarkdown() }
+        Button("Copy Markdown") { Task { await model.copyMarkdown() } }.disabled(model.isCopying)
             .help("Copies the entire selected Markdown file to the clipboard.")
         Button("Preview") { presentPreview(.preview) }
         if !model.isClipboardResult, model.selectedResult?.isCollection != true {
@@ -698,84 +826,85 @@ struct ContentView: View {
         if model.selectedResult?.reportFile != nil { Button("Open Report") { model.openReport() } }
     }
 
-    private var footer: some View {
-        HStack {
-            Text("Version \(ProductInfo.version)")
-            Spacer()
-            if model.isInstallingPandoc {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Installing Pandoc…")
-            } else {
-                Text("Pandoc for text documents, mail, and ENEX")
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.tertiary)
-    }
-
-    /// Eine Zeile je Eingabe: Häkchen mit Ergebnisordner oder Kreuz mit
-    /// Fehlertext. Die Liste bleibt scrollbar, damit ein großer Ordner das
-    /// Fenster nicht sprengt.
-    private func batchList(_ items: [BatchItem]) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
-                ForEach(items) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        switch item.outcome {
-                        case .succeeded(let result):
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                                .accessibilityLabel("Converted")
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.input.lastPathComponent)
-                                    .lineLimit(1)
-                                Text(result.outputDirectory.lastPathComponent + " · " + assetSummary(result))
-                                    .font(.callout.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                ForEach(Array(result.warnings.enumerated()), id: \.offset) { _, warning in
-                                    Label(
-                                        ConversionWarning.displayText(
-                                            warning, german: Bundle.main.preferredLocalizations.first == "de"),
-                                        systemImage: "exclamationmark.triangle.fill"
-                                    )
-                                    .font(.callout)
-                                    .foregroundStyle(.orange)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        case .failed(let message):
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.red)
-                                .accessibilityLabel("Failed")
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.input.lastPathComponent)
-                                    .lineLimit(1)
-                                Text(message)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                    .padding(5)
-                    .background(
-                        model.selectedInput == item.id ? Color.accentColor.opacity(0.15) : Color.clear
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.selectResult(item) }
-                    .accessibilityAction { model.selectResult(item) }
-                    if item.result == nil && !model.isConverting {
-                        Button("Choose Another Name or Destination…") {
-                            model.chooseAlternativeDestination(for: item.input)
-                        }
+    private func finishedBatch(_ items: [BatchItem], wide: Bool) -> some View {
+        let selected = items.first { $0.id == model.selectedInput }
+        return HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(batchSummary(succeeded: items.filter { $0.result != nil }.count, total: items.count))
+                    .font(.title2.bold())
+                BatchResultsView(items: items, selection: $selectedBatchIDs)
+                    .environmentObject(model)
+                if selectedBatchIDs.count > 1 {
+                    Button("Show Selected in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(
+                            items.filter { selectedBatchIDs.contains($0.id) }.compactMap {
+                                $0.result?.markdownFile
+                            })
+                    }.disabled(!items.contains { selectedBatchIDs.contains($0.id) && $0.result != nil })
+                } else if let selected, case .failed(let message) = selected.outcome {
+                    ScrollView { failureDetail(message, input: selected.input, recovery: selected.recovery) }
+                        .frame(maxHeight: showDetails ? 100 : 55)
+                    recoveryActions(selected.input, selected.recovery)
+                } else if let result = model.selectedResult {
+                    Text(result.outputDirectory.path).lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled).font(.caption).foregroundStyle(.secondary)
+                    if !result.warnings.isEmpty { warnings(result) }
+                    if result.isCollection {
+                        ScrollView { resultActions }.frame(maxHeight: 170)
+                    } else {
+                        resultActions
                     }
                 }
+                Divider()
+                HStack {
+                    Button("Convert More") { model.reset() }
+                    if !model.failedInputs.isEmpty {
+                        Button("Retry Failed Inputs") { model.retryFailed() }
+                    }
+                    Spacer()
+                    Button("Show in Finder") { model.revealResult() }
+                        .disabled(model.selectedResult == nil).keyboardShortcut(.defaultAction)
+                }
+            }.frame(minWidth: 518)
+            if wide, let output = model.selectedOutput {
+                Divider()
+                Group {
+                    if let preview = model.preview {
+                        MarkdownPreviewPane(preview: preview, result: output)
+                    } else if model.isLoadingPreview {
+                        ProgressView()
+                    } else {
+                        Text("Preview").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                .task(id: output.markdownFile) { if activeSheet == nil { model.loadPreview() } }
+                .onChange(of: activeSheet?.id) { if $0 == nil { model.loadPreview() } }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxHeight: 170)
+    }
+
+    private func warnings(_ result: ConversionResult) -> some View {
+        let messages = result.warnings
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(result.diagnostics.indices, id: \.self) { index in
+                    let warning = result.diagnostics[index]
+                    let text = ConversionWarning.displayText(
+                        messages[index],
+                        german: Bundle.main.preferredLocalizations.first == "de")
+                    if warning.location != nil && !result.isCollection && !model.isClipboardResult {
+                        Button {
+                            presentPreview(.comparison, diagnostic: index)
+                        } label: {
+                            Label(text, systemImage: "scope")
+                        }.buttonStyle(.link).help("Compare this location with the original.")
+                    } else {
+                        Label(text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                }
+            }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(maxHeight: 68)
     }
 
     private func clipboardSummary(_ outcome: ClipboardOutcome) -> String {
@@ -810,10 +939,11 @@ struct ContentView: View {
     private func preparePandocOffer() {
         let offer = PandocInstaller.offer(
             pandocIsAvailable: ExternalToolResolver().isAvailable(.pandoc),
-            installDeclined: pandocInstallDeclined,
+            installDeclined: false,
             brewExecutable: PandocInstaller.resolveHomebrew()
         )
         activeOffer = offer.map(InstallOffer.pandoc)
+        if offer == nil { activeAlert = .pandocInstalled }
     }
 
     private func installPandoc(brewExecutable: URL) {
@@ -836,10 +966,12 @@ struct ContentView: View {
     }
 
     private func prepareCLIInstallationOffer() {
-        guard !cliInstallDeclined,
+        guard
             Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL.path
                 == "/Applications"
         else {
+            activeAlert = .commandLineFailed(
+                NSLocalizedString("Move the app to Applications first.", comment: ""))
             return
         }
 
@@ -848,7 +980,15 @@ struct ContentView: View {
         let statuses = CLIInstaller.standardTargetURLs.map {
             CLIInstaller.status(sourceURL: sourceURL, targetURL: $0)
         }
-        if statuses.contains(.installed) || statuses.contains(.conflict) {
+        if statuses.contains(.installed) {
+            activeAlert = .commandLineInstalled
+            return
+        }
+        if statuses.contains(.conflict) {
+            activeAlert = .commandLineFailed(
+                NSLocalizedString(
+                    "The command-line tool is already installed or its destination is occupied.", comment: "")
+            )
             return
         }
 
@@ -874,6 +1014,7 @@ struct ContentView: View {
                 try await Task.detached(priority: .userInitiated) {
                     try CLIInstaller.install(sourceURL: sourceURL, targetURL: targetURL)
                 }.value
+                activeAlert = .commandLineInstalled
             } catch {
                 activeAlert = .commandLineFailed(AppErrorMessage.describe(error))
             }

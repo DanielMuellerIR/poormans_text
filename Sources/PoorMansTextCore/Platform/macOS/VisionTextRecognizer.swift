@@ -10,7 +10,7 @@ enum VisionTextRecognizer {
     static func recognize(
         in image: CGImage,
         orientation: CGImagePropertyOrientation = .up,
-        languages: [String] = []
+        languages: [String] = [], captureWords: Bool = false
     ) throws -> TextRecognition {
         try ConversionExecution.check()
         let request = VNRecognizeTextRequest()
@@ -23,13 +23,24 @@ enum VisionTextRecognizer {
         try OCRConcurrencyGate.shared.withPermit { try handler.perform([request]) }
         try ConversionExecution.check()
 
-        let lines = (request.results ?? []).compactMap { observation -> OCRLine? in
+        var words: [RecognizedTextWord] = []
+        let lines = (request.results ?? []).enumerated().compactMap { line, observation -> OCRLine? in
             guard let candidate = observation.topCandidates(1).first,
                 !candidate.string.isEmpty
             else {
                 return nil
             }
             let isUncertain = candidate.confidence < minimumConfidence
+            if captureWords {
+                for word in candidate.string.split(whereSeparator: \.isWhitespace) {
+                    if let region = try? candidate.boundingBox(for: word.startIndex..<word.endIndex) {
+                        words.append(
+                            RecognizedTextWord(
+                                text: String(word), bounds: region.boundingBox, line: line,
+                                isUncertain: isUncertain))
+                    }
+                }
+            }
             let text =
                 isUncertain
                 ? "[OCR uncertain: \(candidate.string)]"
@@ -38,7 +49,8 @@ enum VisionTextRecognizer {
         }
         let ordered = readingOrder(lines)
         return VisionTextRecognition(
-            text: ExtractedText.normalized(ordered.map(\.text).joined(separator: "\n")), lines: ordered)
+            text: ExtractedText.normalized(ordered.map(\.text).joined(separator: "\n")), lines: ordered,
+            words: words)
     }
 
     /// Leserichtung: erst oben nach unten in Baender, dann in jedem Band links

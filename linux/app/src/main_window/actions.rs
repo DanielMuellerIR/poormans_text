@@ -1,6 +1,8 @@
 use super::{
-    jobs::{cancel_job, launch, source_bridge},
+    jobs::{cancel_job, launch, launch_conversion, source_bridge, toggle_batch_pause},
     options::OptionsSection,
+    queue::{Run, TemporaryDirectory, freeze_profile},
+    selection::{self, Kind},
     widgets::label,
 };
 use crate::{
@@ -14,6 +16,7 @@ use std::{ffi::OsString, rc::Rc};
 pub(super) struct Actions {
     pub convert: gtk::Button,
     pub cancel: gtk::Button,
+    pub batch_pause: gtk::Button,
     pub status: gtk::Label,
     pub progress: gtk::ProgressBar,
 }
@@ -34,6 +37,13 @@ pub(super) fn build(outer: &gtk::Box) -> Actions {
     cancel.set_sensitive(false);
     actions.append(&convert);
     actions.append(&cancel);
+    let batch_pause = gtk::Button::with_label(tr("Stapel pausieren", "Pause batch"));
+    batch_pause.set_tooltip_text(Some(tr(
+        "Pausiert vor dem nächsten Dokument. Begonnene Dokumente werden fertig.",
+        "Pauses before the next document. Started documents finish first.",
+    )));
+    batch_pause.set_visible(false);
+    actions.append(&batch_pause);
     let status = label(tr(
         "Bereit · Quellen bleiben unverändert",
         "Ready · Source documents remain unchanged",
@@ -45,10 +55,16 @@ pub(super) fn build(outer: &gtk::Box) -> Actions {
     actions.append(&status);
     outer.append(&actions);
     let progress = gtk::ProgressBar::new();
+    progress.set_visible(false);
+    cancel
+        .bind_property("sensitive", &progress, "visible")
+        .sync_create()
+        .build();
     outer.append(&progress);
     Actions {
         convert,
         cancel,
+        batch_pause,
         status,
         progress,
     }
@@ -59,6 +75,7 @@ pub(super) fn connect(
     view: &View,
     bridge: &Rc<Bridge>,
     catalog: &gtk::Button,
+    parts: &gtk::Button,
     options: &OptionsSection,
 ) {
     {
@@ -69,16 +86,13 @@ pub(super) fn connect(
             if state.borrow().is_busy() {
                 return;
             }
-            match conversion_arguments(&state, &view) {
-                Ok(args) => {
-                    #[cfg(feature = "ui-self-test")]
-                    crate::self_test::conversion_arguments(&state, &args);
-                    launch(
-                        &state,
-                        &view,
-                        source_bridge(&bridge, &state).start_conversion(args),
-                        true,
-                    );
+            match conversion_run(&state, &view, &bridge) {
+                Ok(run) => {
+                    let next_state = state.clone();
+                    let next_view = view.clone();
+                    freeze_profile(&state, &view, run, move |run| {
+                        launch_conversion(&next_state, &next_view, run);
+                    });
                 }
                 Err(error) => view.rejection.set_text(&error),
             }
@@ -94,12 +108,20 @@ pub(super) fn connect(
     {
         let state = state.clone();
         let view = view.clone();
+        view.batch_pause
+            .clone()
+            .connect_clicked(move |_| toggle_batch_pause(&state, &view));
+    }
+    {
+        let state = state.clone();
+        let view = view.clone();
         let bridge = bridge.clone();
         let pandoc_entry = options.pandoc_entry.clone();
         catalog.connect_clicked(move |_| {
             if !state.borrow().is_busy() {
                 let using_profile = state.borrow().profile.name.is_some();
                 let path = if using_profile { glib::GString::from("") } else { pandoc_entry.text() };
+                view.options_window.close();
                 let job = if path.trim().is_empty() {
                     bridge.start_catalog()
                 } else {
@@ -123,6 +145,12 @@ pub(super) fn connect(
         let state = state.clone();
         let view = view.clone();
         let bridge = bridge.clone();
+        parts.connect_clicked(move |_| selection::inspect(&state, &view, &bridge));
+    }
+    {
+        let state = state.clone();
+        let view = view.clone();
+        let bridge = bridge.clone();
         let inspect_kind = options.inspect_kind.clone();
         options.inspect.connect_clicked(move |_| {
             if state.borrow().is_busy() {
@@ -130,22 +158,17 @@ pub(super) fn connect(
             }
             let source = state.borrow().sources.first().cloned();
             if let Some(source) = source {
-                let args = vec![
-                    OsString::from(
-                        ["--list-sheets", "--list-slides", "--list-chapters"]
-                            .get(inspect_kind.selected() as usize)
-                            .copied()
-                            .unwrap_or("--list-sheets"),
-                    ),
-                    OsString::from("--"),
+                let kind = [Kind::Sheet, Kind::Slide, Kind::Chapter, Kind::Pdf]
+                    .get(inspect_kind.selected() as usize)
+                    .copied()
+                    .unwrap_or(Kind::Sheet);
+                view.options_window.close();
+                let job = source_bridge(&bridge, &state).start_operation(vec![
+                    kind.inspection().into(),
+                    "--".into(),
                     source.into_os_string(),
-                ];
-                launch(
-                    &state,
-                    &view,
-                    source_bridge(&bridge, &state).start_operation(args),
-                    false,
-                );
+                ]);
+                launch(&state, &view, job, false);
             } else {
                 view.status.set_text(tr(
                     "Bitte zuerst eine Quelle wählen.",
@@ -174,7 +197,7 @@ pub(super) fn install_shortcuts(app: &gtk::Application, choose: &gtk::Button, vi
     }
 }
 
-fn conversion_arguments(state: &Shared, view: &View) -> Result<Vec<OsString>, String> {
+pub(super) fn conversion_run(state: &Shared, view: &View, bridge: &Bridge) -> Result<Run, String> {
     if state.borrow().clipboard_source.is_some() {
         let destination = view.destination.text();
         if destination.trim().is_empty()
@@ -187,14 +210,48 @@ fn conversion_arguments(state: &Shared, view: &View) -> Result<Vec<OsString>, St
             .into());
         }
     }
-    let profile = state.borrow().profile.clone();
+    let bridge = source_bridge(bridge, state);
+    let state = state.borrow();
+    let profile = state.profile.clone();
     let options = if profile.name.is_some() {
         view.controls.execution_options()
     } else {
         view.controls.snapshot()
     };
-    let mut args = options.arguments(&state.borrow().sources, Some(&view.destination.text()))?;
-    let mut profile_args = profile.conversion_arguments();
-    profile_args.append(&mut args);
-    Ok(profile_args)
+    let destination = view.destination.text().to_string();
+    let mut arguments = options.arguments(&state.sources, Some(&destination))?;
+    if state
+        .clipboard_source
+        .as_ref()
+        .is_some_and(|source| source.is_literal_text())
+    {
+        arguments.insert(0, "--literal-text".into());
+    }
+    let mut temporary = None;
+    if profile.name.is_none()
+        && let Some(binding) = state.selection_binding.as_ref()
+        && state.sources.as_slice() == [binding.source.clone()]
+        && !view.controls.value(binding.option).text().trim().is_empty()
+    {
+        let scratch = TemporaryDirectory::new()?;
+        let identity = scratch.json("identity.json", &binding.identity)?;
+        arguments.splice(
+            0..0,
+            ["--expected-source".into(), identity.into_os_string()],
+        );
+        temporary = Some(Rc::new(scratch));
+    }
+    Ok(Run {
+        bridge,
+        sources: state.sources.clone(),
+        clipboard: state.clipboard_source.clone(),
+        arguments,
+        followup_options: options.conversion_options(),
+        source_bound: temporary.is_some(),
+        profile,
+        destination,
+        temporary,
+        profile_bound: false,
+        profile_destination: None,
+    })
 }

@@ -14,16 +14,19 @@ struct ComparisonSourceSnapshot: Sendable {
     enum Failure: Error { case missing, changed, unverified, limit, unreadable }
 
     static func read(_ result: ConversionResult) throws -> Self {
-        guard let expected = result.sourceIdentity, let digest = expected.sha256,
-            let expectedCount = expected.byteCount,
+        try read(url: result.inputURL, format: result.format, expected: result.sourceIdentity)
+    }
+
+    static func read(url: URL, format: InputFormat, expected: ConversionSourceIdentity?) throws -> Self {
+        guard let expected, let digest = expected.sha256, let expectedCount = expected.byteCount,
             expectedCount >= 0
         else { throw Failure.unverified }
         guard expectedCount <= 1_073_741_824 else { throw Failure.limit }
         if expected.memberPath != nil {
-            guard try expected.matchesFile(at: result.inputURL) else { throw Failure.changed }
-            return Self(data: nil, format: result.format)
+            guard try expected.matchesFile(at: url) else { throw Failure.changed }
+            return Self(data: nil, format: format)
         }
-        let descriptor = open(result.inputURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard descriptor >= 0 else { throw errno == ENOENT ? Failure.missing : Failure.unreadable }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close() }
@@ -32,7 +35,7 @@ struct ComparisonSourceSnapshot: Sendable {
             throw Failure.unreadable
         }
         let capture =
-            (result.format == .pdf || result.format == .image) && expectedCount <= maximumPreviewBytes
+            (format == .pdf || format == .image) && expectedCount <= maximumPreviewBytes
         var data = Data(), hash = SHA256(), count = 0
         while count <= expectedCount {
             try Task.checkCancellation()
@@ -51,7 +54,7 @@ struct ComparisonSourceSnapshot: Sendable {
             before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec,
             count == expectedCount, hash.finalize().map({ String(format: "%02x", $0) }).joined() == digest
         else { throw Failure.changed }
-        return Self(data: capture ? data : nil, format: result.format)
+        return Self(data: capture ? data : nil, format: format)
     }
 }
 
@@ -85,7 +88,7 @@ actor ComparisonSourceRenderer {
         return CGImageSourceGetCount(source)
     }
 
-    func render(_ number: Int) throws -> Data {
+    func render(_ number: Int, maximumPixelSize: Int = 2048) throws -> Data {
         try Task.checkCancellation()
         let bitmap: CGImage
         if let pdf, number > 0, let page = pdf.page(at: number - 1) {
@@ -93,7 +96,8 @@ actor ComparisonSourceRenderer {
             guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else {
                 throw ComparisonSourceSnapshot.Failure.unreadable
             }
-            let scale = min(2048 / bounds.width, 2048 / bounds.height)
+            let edge = CGFloat(maximumPixelSize)
+            let scale = min(edge / bounds.width, edge / bounds.height)
             let thumbnail = page.thumbnail(
                 of: NSSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale)),
                 for: .mediaBox)
@@ -111,7 +115,8 @@ actor ComparisonSourceRenderer {
                 [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 2048, kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
+                    kCGImageSourceShouldCacheImmediately: true,
                 ] as CFDictionary)
         {
             bitmap = cg

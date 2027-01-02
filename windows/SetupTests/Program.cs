@@ -67,6 +67,17 @@ try
     }
     if (File.ReadAllText(Path.Combine(file, "foreign.txt")) != "preserve")
         throw new Exception("Inhalt des ersetzenden Ordners verändert.");
+    var readOnly = Path.Combine(folder.FullName, "ReadOnly.exe");
+    SafePaths.CopyWorker(new MemoryStream("Retired"u8.ToArray()), readOnly);
+    File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+    try
+    {
+        using var unexpected = SafePaths.ReserveExecutable(readOnly, out _);
+        throw new Exception("Die schreibgeschützte EXE wurde wie eine frei entfernbare Datei behandelt.");
+    }
+    catch (SafePaths.ReadOnlyExecutableException error) when (error.Message.Contains(readOnly)) { }
+    finally { File.SetAttributes(readOnly, FileAttributes.Normal); }
+    if (!File.Exists(readOnly)) throw new Exception("Die schreibgeschützte EXE wurde verändert.");
     string guest = Path.Combine(folder.FullName, "Guest.exe");
     File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), guest);
     using var running = Process.Start(new ProcessStartInfo(guest)

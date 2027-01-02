@@ -113,6 +113,34 @@ def verify_calls(cli, root):
     ensure(source.read_bytes() == second.read_bytes() == content, "Geänderte Quellen")
 
 
+def verify_batch_and_literal(cli, root):
+    sources = [root / "Plan.csv", root / "Plan.tsv", root / "Plan-2.csv"]
+    payload = b"Name,Value\nProbe,123\n"
+    for path in sources:
+        path.write_bytes(payload)
+    output = root / "Planned"
+    args = ["--json", "--jobs", "auto", "--output", output, "--", *sources]
+    plan, _ = run(cli, "--plan", *args)
+    rows = plan["results"]
+    ensure(not output.exists(), "Vorprüfung hat das Ziel angelegt")
+    ensure([entry["conflict"] for entry in rows] == [False, True, False], rows)
+    alternative = Path(rows[1]["suggestedOutputDirectory"])
+    ensure(alternative == output / "Plan-3-markdown", alternative)
+    ensure(all(Path(row["outputDirectory"]).is_absolute() for row in rows), rows)
+    result, _ = run(cli, "--rename-conflicts", *args)
+    ensure(all(item["ok"] for item in result["results"]), result)
+    ensure(Path(result["results"][1]["outputDirectory"]).samefile(alternative), result)
+    ensure(all(path.read_bytes() == payload for path in sources), "Geänderte Stapelquelle")
+
+    literal = root / "Literal.txt"
+    text = "# Titel\n" + "🌻東京ß" * 48_001 + "\n<a href='https://example.invalid'>Link</a>\n"
+    literal.write_bytes(text.encode())
+    markdown = run(cli, "--literal-text", "--stdout", "--", literal, json_result=False)
+    fence = chr(96) * 3 + "\n"
+    ensure(markdown == fence + text + fence, "Veränderte Klartextausgabe")
+    ensure(literal.read_bytes() == text.encode(), "Geänderte Klartextquelle")
+
+
 def verify_without_tools(cli, root):
     # Die gekapselte Kopie enthält nur die CLI und Laufzeit-DLLs.
     # Keines der installierten oder gebündelten Programme wird umbenannt.
@@ -166,6 +194,7 @@ def main():
     result = verify_options(cli)
     with tempfile.TemporaryDirectory(prefix="pmt-contract-") as work:
         verify_calls(cli, Path(work).resolve())
+        verify_batch_and_literal(cli, Path(work).resolve())
         if args.clean_path:
             verify_without_tools(cli, Path(work).resolve())
             result["withoutTools"] = True

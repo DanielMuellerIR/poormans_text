@@ -59,66 +59,50 @@ struct DelimitedTextAdapter: DocumentConversionAdapter {
             throw ConversionError.unsupportedInput(context.inputURL)
         }
         let stagedInput = context.workDirectory.appendingPathComponent("verified-source.txt")
+        let isTSV = context.inputURL.pathExtension.lowercased() == "tsv"
+        var probe = DelimitedTextProbe(sniffDelimiter: !isTSV)
         do {
             try VerifiedFileStaging.stage(
                 from: context.resolvedInputURL,
                 to: stagedInput,
                 maximumBytes: DelimitedTextLimits.maximumSourceBytes,
-                describedAs: "the delimited text source"
+                describedAs: "the delimited text source",
+                observeChunk: { chunk in try autoreleasepool { try probe.consume(chunk) } }
             )
-        } catch let error as VerifiedFileStaging.StagingError where error.kind == .source {
-            throw ConversionError.invalidInput(context.inputURL, format: .csv, reason: error.reason)
-        } catch let error as VerifiedFileStaging.StagingError {
-            throw ConversionError.fileSystemFailure(error.reason)
-        }
-
-        let workbook: SpreadsheetWorkbook
-        var warnings = [ConversionWarning]()
-        do {
-            let data = try Data(contentsOf: stagedInput, options: [.mappedIfSafe])
-            let decoded = try DelimitedTextDecoder.decode(data, truncated: false)
-            if decoded.assumedEncoding {
-                warnings.append(.delimitedTextEncodingAssumed)
+            let encoding = try probe.finish()
+            let delimiter = isTSV ? UInt8(ascii: "\t") : probe.delimiter
+            let markdownName = try VerifiedFileStaging.withVerifiedSource(
+                at: stagedInput, maximumBytes: DelimitedTextLimits.maximumSourceBytes,
+                describedAs: "the verified delimited text snapshot", followSourceSymlink: false
+            ) { snapshot, byteCount in
+                var inspection = DelimitedTextParser(
+                    separator: delimiter,
+                    mode: context.options.spreadsheetRendering == .tabSeparated ? .fence : .dimensions
+                )
+                try encoding.read(snapshot, byteCount: byteCount) { try inspection.consume($0) { _ in } }
+                try inspection.finish { _ in }
+                return try SpreadsheetMarkdownRenderer.writeDelimited(
+                    rowCount: inspection.rowCount, columnCount: inspection.columnCount,
+                    longestBackticks: inspection.longestBackticks, context: context
+                ) { row in
+                    var parser = DelimitedTextParser(separator: delimiter, mode: .rows)
+                    try encoding.read(snapshot, byteCount: byteCount) { try parser.consume($0, row: row) }
+                    try parser.finish(row: row)
+                }
             }
-            // Bei `.tsv` steht das Trennzeichen fest; bei `.csv` wird es aus
-            // den ersten Zeilen bestimmt, weil deutsche Exporte meist `;` nutzen.
-            let delimiter: Character =
-                context.inputURL.pathExtension.lowercased() == "tsv"
-                ? "\t"
-                : try DelimitedTextParser.sniffDelimiter(in: decoded.text)
-            let rows = try DelimitedTextParser.parse(decoded.text, delimiter: delimiter)
-            let sheetName = context.inputURL.deletingPathExtension().lastPathComponent
-            workbook = SpreadsheetWorkbook(sheets: [SpreadsheetSheet(name: sheetName, rows: rows)])
+            return StagedConversionResult(
+                markdownRelativePath: markdownName,
+                assetRelativePaths: [],
+                warnings: encoding == .windows1252 ? [.delimitedTextEncodingAssumed] : []
+            )
         } catch let error as ConversionError {
             throw error
+        } catch let error as VerifiedFileStaging.StagingError where error.kind == .destination {
+            throw ConversionError.fileSystemFailure(error.reason)
         } catch {
             throw ConversionError.invalidInput(
-                context.inputURL,
-                format: .csv,
-                reason: error.localizedDescription
-            )
+                context.inputURL, format: .csv, reason: error.localizedDescription)
         }
-
-        let markdown: String
-        do {
-            markdown = try SpreadsheetMarkdownRenderer.render(
-                workbook,
-                sourceURL: context.inputURL,
-                style: context.options.spreadsheetRendering
-            )
-        } catch {
-            throw ConversionError.invalidInput(
-                context.inputURL,
-                format: .csv,
-                reason: error.localizedDescription
-            )
-        }
-        let markdownName = try context.writeMarkdown(markdown)
-        return StagedConversionResult(
-            markdownRelativePath: markdownName,
-            assetRelativePaths: [],
-            warnings: warnings
-        )
     }
 }
 
@@ -171,7 +155,7 @@ enum DelimitedTextDecoder {
             }
             slice = slice.dropLast()
         }
-        guard !strict, let text = String(data: Data(bytes), encoding: .windowsCP1252) else {
+        guard !strict, let text = try? DelimitedWindows1252.decode(bytes) else {
             throw DelimitedTextError("the file is neither valid UTF-8 nor Windows-1252 text")
         }
         return Decoded(text: text, assumedEncoding: true)
@@ -208,162 +192,6 @@ enum DelimitedTextDecoder {
             throw DelimitedTextError("the file contains binary data, not delimited text")
         }
         return Decoded(text: text, assumedEncoding: false)
-    }
-}
-
-/// RFC-4180-Leser: Anführungszeichen, verdoppelte Anführungszeichen und
-/// Zeilenumbrüche innerhalb von Feldern; CRLF, LF und CR als Zeilenende.
-enum DelimitedTextParser {
-    static let candidateDelimiters: [Character] = [",", ";", "\t", "|"]
-
-    /// Wählt das Trennzeichen, das in den ersten Zeilen am gleichmäßigsten
-    /// vorkommt. Ohne Treffer bleibt das Komma, die Datei wird dann einspaltig.
-    static func sniffDelimiter(in text: String) throws -> Character {
-        try ConversionExecution.check()
-        var best: (delimiter: Character, count: Int)?
-        for delimiter in candidateDelimiters {
-            let separator = delimiter.unicodeScalars.first!
-            var counts = [Int]()
-            var count = 0
-            var inQuotes = false
-            var fieldStarted = false
-            var recordStarted = false
-            var iterator = text.unicodeScalars.makeIterator()
-            var lookahead = iterator.next()
-            var scanned = 0
-            // Nur logische Datensätze zählen: Trennzeichen und Zeilenumbrüche
-            // in einem zitierten Feld gehören zum Inhalt. Skalare entsprechen
-            // derselben Trennzeichenregel wie im eigentlichen Parser.
-            while let scalar = lookahead, counts.count < 20 {
-                scanned += 1
-                if scanned & 4095 == 0 { try ConversionExecution.check() }
-                lookahead = iterator.next()
-                if inQuotes {
-                    if scalar == "\"" {
-                        if lookahead == "\"" { lookahead = iterator.next() } else { inQuotes = false }
-                    }
-                    continue
-                }
-                if scalar == "\r" || scalar == "\n" {
-                    if scalar == "\r", lookahead == "\n" { lookahead = iterator.next() }
-                    if recordStarted { counts.append(count) }
-                    count = 0
-                    fieldStarted = false
-                    recordStarted = false
-                } else {
-                    recordStarted = true
-                    if scalar == separator {
-                        count += 1
-                        fieldStarted = false
-                    } else if scalar == "\"", !fieldStarted {
-                        inQuotes = true
-                        fieldStarted = true
-                    } else {
-                        fieldStarted = true
-                    }
-                }
-            }
-            if recordStarted, counts.count < 20 { counts.append(count) }
-            guard let first = counts.first, first > 0 else {
-                continue
-            }
-            // Gleich viele Trennzeichen je Datensatz ist das stärkste Zeichen.
-            let consistent = counts.allSatisfy { $0 == first }
-            let score = consistent ? first * 1_000 : counts.min() ?? 0
-            if best == nil || score > best!.count {
-                best = (delimiter, score)
-            }
-        }
-        return best?.delimiter ?? ","
-    }
-
-    /// Arbeitet auf Unicode-Skalaren, nicht auf Graphemen: Ein Komma, dem ein
-    /// Kombinationszeichen folgt, ist als `Character` ein anderes Zeichen und
-    /// trennte vorher nicht — dieselbe Klasse, die im Frontmatter-Escaping
-    /// schon behoben war. RFC 4180 kennt nur
-    /// Code-Einheiten. CR+LF sind hier zwei Skalare und beenden die Zeile
-    /// gemeinsam; in einem Anführungsfeld bleiben sie unverändert im Text.
-    static func parse(_ text: String, delimiter: Character) throws -> [[SpreadsheetCell]] {
-        guard delimiter.unicodeScalars.count == 1, let separator = delimiter.unicodeScalars.first else {
-            throw DelimitedTextError("the delimiter must be a single Unicode scalar")
-        }
-        var rows = [[SpreadsheetCell]]()
-        var row = [SpreadsheetCell]()
-        var field = ""
-        var inQuotes = false
-        var recordStarted = false
-        var cellCount = 0
-        var iterator = text.unicodeScalars.makeIterator()
-
-        func finishField() throws {
-            guard row.count < DelimitedTextLimits.maximumColumns else {
-                throw DelimitedTextError(SpreadsheetLimits.columnBudgetMessage)
-            }
-            guard cellCount < DelimitedTextLimits.maximumCells else {
-                throw DelimitedTextError(SpreadsheetLimits.cellBudgetMessage)
-            }
-            row.append(
-                field.isEmpty
-                    ? .empty : SpreadsheetCell(value: .string(field), displayText: field, formula: nil))
-            field = ""
-            cellCount += 1
-        }
-        func finishRow() throws {
-            guard rows.count < DelimitedTextLimits.maximumRows else {
-                throw DelimitedTextError(SpreadsheetLimits.rowBudgetMessage)
-            }
-            try finishField()
-            rows.append(row)
-            row = []
-            recordStarted = false
-        }
-        var lookahead: Unicode.Scalar? = iterator.next()
-        var cancellationCounter = 0
-        while let scalar = lookahead {
-            cancellationCounter += 1
-            if cancellationCounter & 4095 == 0 { try ConversionExecution.check() }
-            lookahead = iterator.next()
-            if inQuotes {
-                if scalar == "\"" {
-                    if lookahead == "\"" {
-                        field.append("\"")
-                        lookahead = iterator.next()
-                    } else {
-                        inQuotes = false
-                    }
-                } else {
-                    field.unicodeScalars.append(scalar)
-                }
-                continue
-            }
-            switch scalar {
-            case "\"" where field.isEmpty:
-                inQuotes = true
-                recordStarted = true
-            case separator:
-                recordStarted = true
-                try finishField()
-            case "\r":
-                // CR allein oder CR+LF: beide beenden die Zeile einmal.
-                if lookahead == "\n" { lookahead = iterator.next() }
-                try finishRow()
-            case "\n":
-                try finishRow()
-            default:
-                recordStarted = true
-                field.unicodeScalars.append(scalar)
-            }
-        }
-        // Ein am Dateiende noch offenes Anführungsfeld ist ein Syntaxfehler;
-        // stillschweigend abzuschließen würde Trennzeichen und Zeilen verfälschen.
-        guard !inQuotes else {
-            throw DelimitedTextError("the file ends inside a quoted field")
-        }
-        // Die letzte Zeile ohne Zeilenende zählt; eine leere Datei ergibt keine Zeile.
-        if recordStarted {
-            try finishRow()
-        }
-        return rows
     }
 }
 

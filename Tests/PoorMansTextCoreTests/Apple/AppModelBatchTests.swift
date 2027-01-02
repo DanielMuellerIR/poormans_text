@@ -33,6 +33,169 @@ final class AppModelBatchTests: XCTestCase {
         XCTAssertTrue(model.preview?.text.contains("# Second") == true)
         XCTAssertFalse(model.preview?.text.contains("# First") == true)
     }
+    @MainActor
+    func testRetryAfterEnumerationShowsThePlanAndClipboardDropsOldRetry() async throws {
+        let first = try copyImage(to: "First.png")
+        let folder = root.appendingPathComponent("empty")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let model = AppModel(defaults: .isolatedForAppTest())
+        model.settings.values.showBatchPlan = true
+        model.convert([first, folder])
+        try await waitUntil { !model.isConverting }
+        XCTAssertTrue(model.canRetryBatchPlanning)
+        let second = try copyImage(to: "empty/Next.png")
+        model.retryFailed()
+        try await waitUntil { model.preflight != nil || !model.isConverting }
+        XCTAssertEqual(model.preflight?.entries.map(\.request.inputURL), [first, second])
+        model.decidePlan(.cancel)
+        try await waitUntil { !model.isConverting }
+        try FileManager.default.removeItem(at: second)
+        model.convert([first, folder])
+        try await waitUntil { !model.isConverting }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        model.convertRichText(.init(kind: .rtf, data: Data()), to: pasteboard)
+        try await waitUntil { !model.isConverting }
+        XCTAssertFalse(model.canRetryBatchPlanning)
+        model.retryFailed()
+        XCTAssertFalse(model.isConverting)
+    }
+
+    @MainActor
+    func testQueuedJobArchivesSharedPlanFailure() async throws {
+        let first = try copyImage(to: "First.png"), second = try copyImage(to: "Second.png")
+        let last = try copyImage(to: "Last.png")
+        let model = AppModel(defaults: .isolatedForAppTest())
+        model.settings.values.imageTextRecognition = .disabled
+        model.settings.values.showBatchPlan = true
+        model.settings.values.destinationFolder = root.appendingPathComponent("missing/output")
+        model.convert([first, second])
+        model.settings.values.destinationFolder = nil
+        XCTAssertTrue(model.enqueue([last]))
+        try await waitUntil { !model.isConverting }
+        let history = try XCTUnwrap(model.previousJobs.first)
+        XCTAssertEqual(history.map(\.input), [first, second])
+        XCTAssertTrue(history.allSatisfy { $0.error != nil })
+    }
+
+    @MainActor
+    func testWaitingJobsRetainOptionsAndCanBePausedMovedAndRemoved() async throws {
+        let first = try copyImage(to: "First.png"), last = try copyImage(to: "Last.png")
+        let middle = try copyImage(to: "Middle.png"), discarded = try copyImage(to: "Discarded.png")
+        let model = AppModel(defaults: .isolatedForAppTest())
+        model.settings.values.imageTextRecognition = .disabled
+        model.convert(first)
+        model.setQueuePaused(true)
+        XCTAssertTrue(model.enqueue([last]))
+        model.settings.values.outputLayout = .textbundle
+        XCTAssertTrue(model.enqueue([middle]))
+        XCTAssertTrue(model.enqueue([discarded]))
+        model.moveJob(model.pendingJobs[1].id, by: -1)
+        model.removeJob(model.pendingJobs[2].id)
+        model.settings.values.outputLayout = .markdownFolder
+        try await waitUntil { !model.isConverting }
+        XCTAssertEqual(model.pendingJobs.map(\.inputs), [[middle], [last]])
+        XCTAssertEqual(model.selectedResult?.inputURL, first)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: self.root.appendingPathComponent("Middle.textbundle").path))
+        model.setQueuePaused(false)
+        try await waitUntil { !model.isConverting }
+        XCTAssertTrue(model.pendingJobs.isEmpty)
+        XCTAssertEqual(model.previousJobs.flatMap { $0.map(\.input) }, [first, middle])
+        XCTAssertEqual(model.previousJobs.last?.first?.markdownFile?.lastPathComponent, "text.md")
+        XCTAssertEqual(model.selectedResult?.markdownFile.lastPathComponent, "Last.md")
+        XCTAssertEqual(model.settings.values.outputLayout, .markdownFolder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Discarded.textbundle").path))
+    }
+
+    @MainActor
+    func testReadOnlyPlanCancelSkipAndRenameProtectExistingOutput() async throws {
+        let first = try copyImage(to: "A.png"), second = try copyImage(to: "B.png")
+        let original = root.appendingPathComponent("A-markdown")
+        try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+        let marker = original.appendingPathComponent("keep")
+        try Data("existing".utf8).write(to: marker)
+        let defaults = UserDefaults.isolatedForAppTest()
+        let model = AppModel(defaults: defaults)
+        model.settings.values.imageTextRecognition = .disabled
+        model.settings.values.showBatchPlan = true
+        model.settings.values.automaticParallelism = true
+        let restored = AppModel(defaults: defaults)
+        XCTAssertTrue(restored.settings.values.showBatchPlan)
+        XCTAssertTrue(restored.settings.values.automaticParallelism)
+        for cancel in [true, false] {
+            model.convert([first, second])
+            try await waitUntil { model.preflight != nil }
+            let plan = try XCTUnwrap(model.preflight)
+            XCTAssertEqual(plan.entries.map(\.conflict), [true, false])
+            XCTAssertEqual(plan.entries.first?.alternative?.lastPathComponent, "A-2-markdown")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("B-markdown").path))
+            if cancel { model.cancelConversion() } else { model.decidePlan(.skipConflicts) }
+            try await waitUntil { !model.isConverting }
+            XCTAssertNil(model.preflight)
+        }
+        let skipped = try await awaitBatch(model)
+        XCTAssertNil(skipped.first?.result)
+        XCTAssertNotNil(skipped.last?.result)
+        model.convert([first, second])
+        try await waitUntil { model.preflight != nil }
+        model.decidePlan(.renameConflicts)
+        let renamed = try await awaitBatch(model)
+        XCTAssertEqual(renamed.compactMap { $0.result?.outputDirectory.lastPathComponent },
+            ["A-2-markdown", "B-2-markdown"])
+        XCTAssertEqual(try Data(contentsOf: marker), Data("existing".utf8))
+    }
+
+    @MainActor
+    func testBackgroundCopyDoesNotTruncateOrOverwriteANewerClipboard() async throws {
+        let input = try copyImage(to: "Copy.png")
+        let model = AppModel(defaults: .isolatedForAppTest())
+        model.settings.values.imageTextRecognition = .disabled
+        model.convert(input)
+        try await waitUntil { !model.isConverting }
+        let url = try XCTUnwrap(model.selectedOutput?.markdownFile)
+        let text = String(repeating: "🙂ÄΩ\n", count: 250_000) + "EndOfDocument"
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        await model.copyMarkdown(to: board)
+        XCTAssertEqual(board.string(forType: .string), text)
+        let copy = Task { await model.copyMarkdown(to: board) }
+        for _ in 0..<1000 where !model.isCopying { await Task.yield() }
+        XCTAssertTrue(model.isCopying)
+        board.clearContents()
+        board.setString("Newer data", forType: .string)
+        await copy.value
+        XCTAssertEqual(board.string(forType: .string), "Newer data")
+        XCTAssertFalse(model.isCopying)
+    }
+
+    @MainActor
+    func testOCRRetryPreservesTheFirstOutputAndOtherBatchItems() async throws {
+        let input = try copyImage(to: "Scan.png"), other = try copyImage(to: "Other.png")
+        let model = AppModel(defaults: .isolatedForAppTest())
+        model.settings.values.imageTextRecognition = .disabled
+        model.convert([input, other])
+        let first = try await awaitBatch(model)
+        model.selectResult(first[0])
+        let original = try XCTUnwrap(first.first?.result?.markdownFile)
+        let data = try Data(contentsOf: original)
+        XCTAssertTrue(model.canRetryWithOCR)
+        model.retryWithOCR()
+        let second = try await awaitBatch(model)
+        XCTAssertEqual(second.first?.result?.outputDirectory.lastPathComponent, "Scan-2-markdown")
+        XCTAssertEqual(second.last?.result?.markdownFile, first.last?.result?.markdownFile)
+        XCTAssertEqual(try Data(contentsOf: original), data)
+        XCTAssertEqual(model.settings.values.imageTextRecognition, .disabled)
+    }
+
+    @MainActor private func waitUntil(_ done: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if done() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw CocoaError(.userCancelled)
+    }
+
     private var root: URL!
 
     override func setUpWithError() throws {
@@ -77,7 +240,7 @@ final class AppModelBatchTests: XCTestCase {
         model.selectResult(items[0])
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        model.copyMarkdown(to: pasteboard)
+        await model.copyMarkdown(to: pasteboard)
         XCTAssertTrue(model.actionMessage?.contains("not copied") == true)
         let result = try XCTUnwrap(items[0].result)
         XCTAssertEqual(pasteboard.string(forType: .string), try String(contentsOf: result.markdownFile, encoding: .utf8))

@@ -20,6 +20,8 @@ internal sealed class ClipboardSnapshot
     private const uint OemText = 7;
 
     private sealed record Format(string Extension, bool Image, string[] Names, uint Standard = 0);
+    private static readonly Format LiteralText = new("txt", false, [], UnicodeText);
+    private static readonly UnicodeEncoding StrictUtf16 = new(false, false, true);
     private static readonly Format[] Formats =
     [
         new("rtfd", false, ["com.apple.flat-rtfd", "com.apple.rtfd", "NeXT RTFD pasteboard type", "RTFD"]),
@@ -46,20 +48,21 @@ internal sealed class ClipboardSnapshot
     }
 
     internal bool IsImage => format.Image;
+    internal bool IsLiteralText => format == LiteralText;
     internal string FileName => (IsImage ? "Clipboard Image." : "Clipboard Text.") + format.Extension;
 
-    internal static async Task<ClipboardSnapshot> ReadAsync(CancellationToken cancellation)
+    internal static async Task<ClipboardSnapshot> ReadAsync(CancellationToken cancellation, bool literal = false)
     {
         if (!await Reader.WaitAsync(0, cancellation))
             throw new ClipboardReadException(ClipboardProblem.Busy);
         return await Task.Run(() =>
         {
-            try { return Read(); }
+            try { return Read(literal); }
             finally { Reader.Release(); }
         }).WaitAsync(TimeSpan.FromSeconds(10), cancellation);
     }
 
-    private static ClipboardSnapshot Read()
+    private static ClipboardSnapshot Read(bool literal)
     {
         uint before = GetClipboardSequenceNumber();
         if (!OpenClipboard(IntPtr.Zero))
@@ -75,7 +78,7 @@ internal sealed class ClipboardSnapshot
             if (HasMultipleFiles(advertised))
                 throw new ClipboardReadException(ClipboardProblem.Multiple);
 
-            snapshot = ReadPreferred(advertised, ReadBytes);
+            snapshot = literal ? ReadLiteral(advertised, ReadBytes) : ReadPreferred(advertised, ReadBytes);
             // Ein verzögerter Anbieter darf sein angekündigtes Format beim
             // Abruf materialisieren. Andere Prozesse können während des
             // geöffneten Clipboard-Handles keinen neuen Inhalt hinterlegen.
@@ -155,6 +158,30 @@ internal sealed class ClipboardSnapshot
             && (advertised.ContainsKey(UnicodeText) || advertised.ContainsKey(AnsiText) || advertised.ContainsKey(OemText)))
             throw new ClipboardReadException(ClipboardProblem.PlainText);
         throw new ClipboardReadException(ClipboardProblem.Unsupported);
+    }
+
+    internal static ClipboardSnapshot ReadLiteral(Dictionary<uint, string> advertised, Func<uint, byte[]> readBytes)
+    {
+        if (!advertised.ContainsKey(UnicodeText))
+            throw new ClipboardReadException(ClipboardProblem.NoLiteralText);
+        var bytes = readBytes(UnicodeText);
+        for (int end = 0; end + 1 < bytes.Length; end += 2)
+        {
+            if (BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(end, 2)) != 0)
+                continue;
+            try
+            {
+                var text = StrictUtf16.GetString(bytes, 0, end);
+                if (StrictUtf8.GetByteCount(text) > MaximumBytes)
+                    throw new ClipboardReadException(ClipboardProblem.TooLarge);
+                return new ClipboardSnapshot(LiteralText, StrictUtf8.GetBytes(text));
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new ClipboardReadException(ClipboardProblem.Invalid);
+            }
+        }
+        throw new ClipboardReadException(ClipboardProblem.Invalid);
     }
 
     private static uint FindNamed(Dictionary<uint, string> formats, params string[] aliases)
@@ -335,7 +362,7 @@ internal sealed class ClipboardSnapshot
     private static extern uint DragQueryFile(IntPtr drop, uint index, IntPtr name, uint capacity);
 }
 
-internal enum ClipboardProblem { Busy, Empty, Multiple, Changed, TooLarge, PlainText, Unsupported, FlatRtfd, Invalid, InvalidImage }
+internal enum ClipboardProblem { Busy, Empty, Multiple, Changed, TooLarge, PlainText, NoLiteralText, Unsupported, FlatRtfd, Invalid, InvalidImage }
 
 internal sealed class ClipboardReadException(ClipboardProblem problem) : IOException
 {

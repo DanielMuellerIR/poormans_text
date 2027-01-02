@@ -24,6 +24,7 @@ struct ReceiptPDFView: NSViewRepresentable {
     let markedRegion: ReceiptPDFMark?
     let selectedRegion: ReceiptPDFRegion?
     let zoom: ReceiptPDFZoom?
+    let allowsRegionSelection: Bool
     let onSelection: (ReceiptPDFRegion) -> Void
 
     func makeNSView(context: Context) -> ReceiptPDFCanvas {
@@ -35,7 +36,7 @@ struct ReceiptPDFView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: ReceiptPDFCanvas, context: Context) {
-        view.onSelection = onSelection
+        view.onSelection = allowsRegionSelection ? onSelection : nil
         view.setDocument(pdf)
         view.text = text
         view.showRegions(marked: markedRegion, selected: selectedRegion)
@@ -127,7 +128,7 @@ final class ReceiptPDFCanvas: PDFView {
     }
 
     private func handleSelection(_ event: NSEvent) -> Bool {
-        guard event.window === window else { return false }
+        guard event.window === window, let onSelection else { return false }
         switch event.type {
         case .leftMouseDown:
             guard let contentView = window?.contentView,
@@ -149,7 +150,7 @@ final class ReceiptPDFCanvas: PDFView {
             remove(dragAnnotation)
             dragAnnotation = nil
             if let region = region(for: event, start: dragStart, allowClick: true) {
-                onSelection?(region)
+                onSelection(region)
             }
         default:
             return false

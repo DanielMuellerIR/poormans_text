@@ -3,6 +3,7 @@ import Foundation
 public enum ReceiptExtractor {
     public struct Prepared: Sendable {
         private let pages: [IndexedPage]
+        private let invoice: ReceiptInvoice
 
         public init(_ document: ReceiptDocument) throws {
             try self.init(document, checkCancellation: ReceiptExtractor.checkCancellation)
@@ -15,13 +16,14 @@ public enum ReceiptExtractor {
                 try checkCancellation()
                 return IndexedPage(page)
             }
+            invoice = try ReceiptInvoice.analyze(document.pages, checkCancellation: checkCancellation)
         }
 
         public func evaluate(_ mask: ReceiptMask) throws -> ReceiptResult {
             var evidenceCount = 0
             var textBytes = 0
             return try ReceiptExtractor.evaluate(
-                mask, in: pages, checkCancellation: ReceiptExtractor.checkCancellation
+                mask, in: pages, invoice: invoice, checkCancellation: ReceiptExtractor.checkCancellation
             ) { field in
                 evidenceCount += field.sources.count
                 textBytes += field.value?.utf8.count ?? 0
@@ -39,7 +41,8 @@ public enum ReceiptExtractor {
         }
 
         fileprivate func evaluateUnbounded(_ mask: ReceiptMask) -> ReceiptResult {
-            ReceiptExtractor.evaluate(mask, in: pages, checkCancellation: {}, checkField: { _ in })
+            ReceiptExtractor.evaluate(
+                mask, in: pages, invoice: invoice, checkCancellation: {}, checkField: { _ in })
         }
 
         fileprivate func suggestionsUnbounded() -> [ReceiptField] {
@@ -65,7 +68,7 @@ public enum ReceiptExtractor {
     }
 
     private static func evaluate<Failure: Error>(
-        _ mask: ReceiptMask, in pages: [IndexedPage],
+        _ mask: ReceiptMask, in pages: [IndexedPage], invoice: ReceiptInvoice,
         checkCancellation: () throws(Failure) -> Void, checkField: (ReceiptValue) throws(Failure) -> Void
     ) throws(Failure) -> ReceiptResult {
         var fields: [ReceiptValue] = []
@@ -84,7 +87,9 @@ public enum ReceiptExtractor {
             try checkField(value)
             fields.append(value)
         }
-        return ReceiptResult(mask: mask, fields: fields)
+        return ReceiptResult(
+            mask: mask, fields: fields, lineItems: invoice.lineItems,
+            lineItemsMayBeIncomplete: invoice.lineItemsMayBeIncomplete, totals: invoice.totals)
     }
 
     private static func suggestions<Failure: Error>(
@@ -132,57 +137,79 @@ public enum ReceiptExtractor {
             let bounds: CGRect
         }
 
-        let lines: [[Word]]
-        let wordsByX: [Word]
-        let wordsByY: [Word]
+        struct Frame: Sendable {
+            let followsRotation: Bool
+            let lines: [[Word]]
+            let wordsByX: [Word]
+            let wordsByY: [Word]
+
+            init(positioned: [ReceiptPositionedWord], followsRotation: Bool) {
+                self.followsRotation = followsRotation
+                let words = positioned.map {
+                    Word(original: $0.source, label: ReceiptExtractor.normalizeLabel($0.text), bounds: $0.bounds)
+                }
+                lines = Dictionary(grouping: words, by: { $0.original.line }).values.map { line in
+                    line.sorted { $0.bounds.minX < $1.bounds.minX }
+                }.sorted {
+                    let a = $0[0].bounds
+                    let b = $1[0].bounds
+                    return a.midY == b.midY ? a.minX < b.minX : a.midY > b.midY
+                }
+                wordsByX = words.sorted { $0.bounds.minX < $1.bounds.minX }
+                wordsByY = words.sorted { $0.bounds.midY < $1.bounds.midY }
+            }
+
+            func nearbyWords(to anchor: CGRect) -> ArraySlice<Word> {
+                let minX = anchor.maxX - 0.3
+                let maxX = anchor.maxX + 70
+                let dy = anchor.height * 0.55
+                let horizontal = Self.window(
+                    in: wordsByX, from: minX, through: maxX, coordinate: { $0.bounds.minX })
+                let vertical = Self.window(
+                    in: wordsByY, from: anchor.midY - dy, through: anchor.midY + dy,
+                    coordinate: { $0.bounds.midY })
+                return horizontal.count <= vertical.count ? horizontal : vertical
+            }
+
+            private static func window(
+                in words: [Word], from minimum: Double, through maximum: Double, coordinate: (Word) -> CGFloat
+            ) -> ArraySlice<Word> {
+                let start = boundary(in: words, startingAt: 0) { coordinate($0) >= minimum }
+                let end = boundary(in: words, startingAt: start) { coordinate($0) > maximum }
+                return words[start..<end]
+            }
+
+            private static func boundary(in words: [Word], startingAt start: Int, where predicate: (Word) -> Bool)
+                -> Int
+            {
+                var lower = start
+                var upper = words.count
+                while lower < upper {
+                    let middle = lower + (upper - lower) / 2
+                    if predicate(words[middle]) { upper = middle } else { lower = middle + 1 }
+                }
+                return lower
+            }
+        }
+
+        let primaryFrame: Frame
+        let alternateFrame: Frame?
+
+        var lines: [[Word]] { primaryFrame.lines }
+        var frames: [Frame] { alternateFrame.map { [primaryFrame, $0] } ?? [primaryFrame] }
 
         init(_ page: ReceiptPage) {
-            let words = page.words.map {
-                Word(
-                    original: $0, label: ReceiptExtractor.normalizeLabel($0.text), bounds: $0.rectangle.cgRect
-                )
+            let followsRotation = page.pageFollowsRotation
+            primaryFrame = Frame(
+                positioned: page.positionedWords(followsRotation: followsRotation),
+                followsRotation: followsRotation)
+            if page.hasMixedTextOrientation {
+                alternateFrame = Frame(
+                    positioned: page.positionedWords(followsRotation: !followsRotation),
+                    followsRotation: !followsRotation)
+            } else {
+                alternateFrame = nil
             }
-            lines = Dictionary(grouping: words, by: { $0.original.line }).values.map { line in
-                line.sorted { $0.bounds.minX < $1.bounds.minX }
-            }.sorted {
-                let a = $0[0].bounds
-                let b = $1[0].bounds
-                return a.midY == b.midY ? a.minX < b.minX : a.midY > b.midY
-            }
-            wordsByX = words.sorted { $0.bounds.minX < $1.bounds.minX }
-            wordsByY = words.sorted { $0.bounds.midY < $1.bounds.midY }
-        }
-
-        func nearbyWords(to anchor: CGRect) -> ArraySlice<Word> {
-            let minX = anchor.maxX - 0.3
-            let maxX = anchor.maxX + 70
-            let dy = anchor.height * 0.55
-            let horizontal = Self.window(
-                in: wordsByX, from: minX, through: maxX, coordinate: { $0.bounds.minX })
-            let vertical = Self.window(
-                in: wordsByY, from: anchor.midY - dy, through: anchor.midY + dy,
-                coordinate: { $0.bounds.midY })
-            return horizontal.count <= vertical.count ? horizontal : vertical
-        }
-
-        private static func window(
-            in words: [Word], from minimum: Double, through maximum: Double, coordinate: (Word) -> CGFloat
-        ) -> ArraySlice<Word> {
-            let start = boundary(in: words, startingAt: 0) { coordinate($0) >= minimum }
-            let end = boundary(in: words, startingAt: start) { coordinate($0) > maximum }
-            return words[start..<end]
-        }
-
-        private static func boundary(in words: [Word], startingAt start: Int, where predicate: (Word) -> Bool)
-            -> Int
-        {
-            var lower = start
-            var upper = words.count
-            while lower < upper {
-                let middle = lower + (upper - lower) / 2
-                if predicate(words[middle]) { upper = middle } else { lower = middle + 1 }
-            }
-            return lower
         }
     }
 
@@ -199,16 +226,19 @@ public enum ReceiptExtractor {
             for word in line {
                 if visited.isMultiple(of: 1_024) { try checkCancellation() }
                 visited += 1
-                if area.contains(CGPoint(x: word.bounds.midX, y: word.bounds.midY)) { selected.append(word) }
+                let original = word.original.rectangle.cgRect
+                if area.contains(CGPoint(x: original.midX, y: original.midY)) { selected.append(word) }
             }
             if !selected.isEmpty { lines.append(selected) }
         }
         let sources = lines.flatMap { $0 }.map { evidence(for: $0.original, page: page) }
         guard !sources.isEmpty else { return missing(field) }
         let text = lines.map { $0.map(\.original.text).joined(separator: " ") }.joined(separator: "\n")
+        let uncertain = sources.contains { $0.uncertain == true }
         return ReceiptValue(
             id: field.id, name: field.name, value: text,
-            status: .confirmed, sources: sources, diagnostic: nil)
+            status: uncertain ? .ambiguous : .confirmed, sources: sources,
+            diagnostic: uncertain ? "Local OCR was uncertain about this region." : nil)
     }
 
     private static func anchored(_ field: ReceiptField, candidates: [ReceiptEvidence]) -> ReceiptValue {
@@ -219,9 +249,11 @@ public enum ReceiptExtractor {
                 status: .ambiguous, sources: candidates,
                 diagnostic: "Multiple plausible values match this rule.")
         }
+        let uncertain = candidate.uncertain == true
         return ReceiptValue(
-            id: field.id, name: field.name, value: candidate.text,
-            status: .confirmed, sources: candidates, diagnostic: nil)
+            id: field.id, name: field.name, value: uncertain ? nil : candidate.text,
+            status: uncertain ? .ambiguous : .confirmed, sources: candidates,
+            diagnostic: uncertain ? "Local OCR was uncertain about this match." : nil)
     }
 
     private static func candidates<Failure: Error>(
@@ -235,34 +267,57 @@ public enum ReceiptExtractor {
         var visited = 0
         for (pageNumber, page) in pages.enumerated() {
             try checkCancellation()
-            for line in page.lines {
-                if visited.isMultiple(of: 1_024) { try checkCancellation() }
-                visited += 1
-                guard line.count >= labels.count else { continue }
-                for index in 0...(line.count - labels.count) {
+            let mixedOrientation = page.alternateFrame != nil
+            for frame in page.frames {
+                for rawLine in frame.lines {
                     if visited.isMultiple(of: 1_024) { try checkCancellation() }
                     visited += 1
-                    guard line[index].label == labels[0] else { continue }
-                    let tokens = line[index..<(index + labels.count)]
-                    guard tokens.map(\.label) == labels,
-                        zip(tokens, tokens.dropFirst()).allSatisfy({ $1.bounds.minX - $0.bounds.maxX <= 5 })
-                    else { continue }
-                    let anchor = tokens.reduce(CGRect.null) { $0.union($1.bounds) }
-                    // Ein Wert rechts auf gleicher Höhe darf auch in einem separaten PDF-Textobjekt liegen.
-                    for word in page.nearbyWords(to: anchor) {
+                    let line = mixedOrientation
+                        ? rawLine.filter {
+                            $0.original.text.count <= 1
+                                || $0.original.followsRotation == frame.followsRotation
+                        }
+                        : rawLine
+                    guard line.count >= labels.count else { continue }
+                    for index in 0...(line.count - labels.count) {
                         if visited.isMultiple(of: 1_024) { try checkCancellation() }
                         visited += 1
-                        guard word.bounds.minX >= anchor.maxX - 0.3, word.bounds.minX <= anchor.maxX + 70,
-                            abs(word.bounds.midY - anchor.midY) <= min(word.bounds.height, anchor.height)
-                                * 0.55
+                        guard line[index].label == labels[0] else { continue }
+                        let tokens = line[index..<(index + labels.count)]
+                        guard tokens.map(\.label) == labels,
+                            zip(tokens, tokens.dropFirst()).allSatisfy({
+                                $1.bounds.minX - $0.bounds.maxX <= 5
+                                    && abs($1.bounds.midY - $0.bounds.midY)
+                                        <= min($0.bounds.height, $1.bounds.height) * 0.55
+                            })
                         else { continue }
-                        let text = word.original.text
-                        guard matchesKind(text, kind: kind) else { continue }
-                        let key = CandidateKey(
-                            page: pageNumber, x: word.bounds.minX, y: word.bounds.minY, text: text)
-                        if seen.insert(key).inserted {
-                            matches.append(evidence(for: word.original, page: pageNumber))
-                            if firstOnly { return matches }
+                        let anchor = tokens.reduce(CGRect.null) { $0.union($1.bounds) }
+                        // Ein Wert rechts auf gleicher Höhe darf auch in einem separaten PDF-Textobjekt liegen.
+                        for word in frame.nearbyWords(to: anchor) {
+                            if visited.isMultiple(of: 1_024) { try checkCancellation() }
+                            visited += 1
+                            if mixedOrientation, word.original.text.count > 1,
+                                word.original.followsRotation != frame.followsRotation
+                            {
+                                continue
+                            }
+                            guard word.bounds.minX >= anchor.maxX - 0.3, word.bounds.minX <= anchor.maxX + 70,
+                                abs(word.bounds.midY - anchor.midY) <= min(word.bounds.height, anchor.height)
+                                    * 0.55
+                            else { continue }
+                            let text = word.original.text
+                            guard matchesKind(text, kind: kind) else { continue }
+                            let original = word.original.rectangle
+                            let key = CandidateKey(
+                                page: pageNumber, x: original.x, y: original.y,
+                                width: original.width, height: original.height, text: text)
+                            if seen.insert(key).inserted {
+                                matches.append(
+                                    evidence(
+                                        for: word.original, page: pageNumber,
+                                        uncertainAnchor: tokens.contains { $0.original.isUncertain }))
+                                if firstOnly { return matches }
+                            }
                         }
                     }
                 }
@@ -279,6 +334,8 @@ public enum ReceiptExtractor {
         let page: Int
         let x: Double
         let y: Double
+        let width: Double
+        let height: Double
         let text: String
     }
 
@@ -325,8 +382,12 @@ public enum ReceiptExtractor {
         return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
     }
 
-    private static func evidence(for word: ReceiptWord, page: Int) -> ReceiptEvidence {
-        ReceiptEvidence(page: page, rectangle: word.rectangle, text: word.text, origin: word.origin)
+    private static func evidence(
+        for word: ReceiptWord, page: Int, uncertainAnchor: Bool = false
+    ) -> ReceiptEvidence {
+        ReceiptEvidence(
+            page: page, rectangle: word.rectangle, text: word.text, origin: word.origin,
+            isUncertain: word.isUncertain || uncertainAnchor)
     }
 
     private static func missing(_ field: ReceiptField) -> ReceiptValue {

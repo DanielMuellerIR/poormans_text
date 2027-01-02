@@ -21,7 +21,19 @@ public sealed partial class MainWindow : Window
     internal bool HasWorkingCli => version.Length != 0;
     private readonly Preferences preferences = Preferences.Load();
     private ConversionPreferences Options => preferences.Conversion;
-    private readonly DockPanel root = new();
+    private readonly Grid root = new();
+    private Grid conversionPage = null!;
+    private StackPanel receiptPage = null!;
+    private Grid workspace = null!;
+    private Grid dropPanel = null!;
+    private FrameworkElement? resultPanel;
+    private TextBox? resultSearch;
+    private Button convertTab = null!;
+    private Button receiptTab = null!;
+    private Grid quickSettings = null!;
+    private ContentControl destinationControl = null!;
+    private ComboBox outputControl = null!;
+    private bool showingReceipts;
     private StackPanel profileControls = null!;
     private Expander options = null!;
     private Border dropSurface = null!;
@@ -31,6 +43,8 @@ public sealed partial class MainWindow : Window
     private TextBlock? status;
     private ProgressBar? progressBar;
     private Button? cancelButton;
+    private Button? pauseButton;
+    private CliBatchPause? batchPause;
     private CancellationTokenSource? activeRun;
     private ConversionJob? lastRun;
     private ConversionItem[] results = [];
@@ -58,20 +72,19 @@ public sealed partial class MainWindow : Window
     {
         CleanUpdateDownloads();
         Title = "Poor Man's Text";
-        Width = 620;
-        Height = 452;
-        MinWidth = 560;
-        MinHeight = 430;
+        Width = 740;
+        Height = 560;
+        MinWidth = 620;
+        MinHeight = 462;
         FontFamily = Typography.Interface;
         FontSize = 13;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SetResourceReference(BackgroundProperty, Appearance.BackgroundKey);
         SetResourceReference(ForegroundProperty, "PmtText");
         AutomationProperties.SetAutomationId(this, "mainWindow");
-        Content = root;
         Appearance.Apply(preferences.Appearance);
+        InitializeTitleBar();
         SourceInitialized += (_, _) =>
         {
             Appearance.InitializeWindow(this);
@@ -104,11 +117,18 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             HighlightDrop(false);
-            if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+            if (!showingReceipts && e.Data.GetDataPresent(DataFormats.FileDrop)
+                && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
                 await OpenInputsAsync(paths);
         };
-        BindKey(Key.O, ModifierKeys.Control, ChooseDocumentsAsync);
-        BindKey(Key.O, ModifierKeys.Control | ModifierKeys.Shift, ChooseFolderAsync);
+        BindKey(Key.O, ModifierKeys.Control, ChooseDocumentsAsync, () => CanSubmit);
+        BindKey(Key.O, ModifierKeys.Control | ModifierKeys.Shift, ChooseFolderAsync, () => CanSubmit);
+        BindKey(Key.F, ModifierKeys.Control, () =>
+        {
+            resultSearch?.Focus();
+            resultSearch?.SelectAll();
+            return Task.CompletedTask;
+        }, () => !showingReceipts && resultSearch != null);
         BindKey(Key.Escape, ModifierKeys.None, () => { CancelRun(); return Task.CompletedTask; }, () => activeRun != null);
         Build();
     }
@@ -139,103 +159,136 @@ public sealed partial class MainWindow : Window
     {
         Cli.DisplayLanguage = T("en", "de");
         root.Children.Clear();
-        var page = new StackPanel { Margin = new Thickness(32) };
-        var viewport = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = page,
-        };
-        viewport.SetResourceReference(StyleProperty, "PmtMainScrollViewer");
-        root.Children.Add(viewport);
+        root.RowDefinitions.Clear();
+        root.RowDefinitions.Add(new RowDefinition());
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        BuildTitleBar();
 
-        var headerHost = new Grid { Margin = new Thickness(0, 0, 0, 24) };
-        var header = new DockPanel { Height = 44 };
-        headerHost.Children.Add(header);
-        var logo = DocumentMark(isDrop: false);
-        logo.Margin = new Thickness(0, 1, 17, -1);
-        DockPanel.SetDock(logo, Dock.Left);
-        header.Children.Add(logo);
-        var headerText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var title = Text("Poor Man's Text", size: 22, weight: FontWeights.Bold);
-        title.LineHeight = 26;
-        title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
-        headerText.Children.Add(title);
-        var subtitle = Text(T("Convert files to Markdown", "Dateien in Markdown umwandeln"), Appearance.SecondaryKey, 13.4);
-        subtitle.LineHeight = 16;
-        subtitle.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        subtitle.Margin = new Thickness(0, 2, 0, 0);
-        headerText.Children.Add(subtitle);
-        header.Children.Add(headerText);
-        applicationMenu = BuildMenu();
-        applicationMenu.VerticalAlignment = VerticalAlignment.Top;
-        applicationMenu.HorizontalAlignment = HorizontalAlignment.Right;
-        applicationMenu.Visibility = Visibility.Collapsed;
-        AutomationProperties.SetAutomationId(applicationMenu, "applicationMenu");
-        applicationMenu.AddHandler(MenuItem.SubmenuClosedEvent, new RoutedEventHandler((sender, args) =>
-            _ = Dispatcher.InvokeAsync(() =>
-            {
-                if (!applicationMenu.Items.OfType<MenuItem>().Any(item => item.IsSubmenuOpen))
-                    HideApplicationMenu();
-            })));
-        headerHost.Children.Add(applicationMenu);
-        page.Children.Add(headerHost);
-        UpdateSystemMenuTitle();
+        conversionPage = new Grid();
+        for (int row = 0; row < 3; row++)
+            conversionPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        conversionPage.RowDefinitions.Add(new RowDefinition());
+        root.Children.Add(conversionPage);
 
-        profileControls = new StackPanel { Margin = new Thickness(0, 0, 0, 24) };
-        page.Children.Add(profileControls);
+        profileControls = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        conversionPage.Children.Add(profileControls);
         BuildProfileRow();
+
+        quickSettings = BuildQuickSettings();
+        Grid.SetRow(quickSettings, 1);
+        conversionPage.Children.Add(quickSettings);
 
         options = new Expander
         {
             Header = T("Conversion Options", "Konvertierungsoptionen"),
             IsExpanded = preferences.OptionsExpanded,
-            Margin = new Thickness(0, 0, 0, 24),
+            Margin = new Thickness(0, 0, 0, 8),
         };
         options.SetResourceReference(StyleProperty, "PmtOptionsExpander");
         AutomationProperties.SetAutomationId(options, "conversionOptions");
         options.Expanded += (_, _) => { preferences.OptionsExpanded = true; QueueSettingsSave(); };
         options.Collapsed += (_, _) => { preferences.OptionsExpanded = false; QueueSettingsSave(); };
         options.Content = BuildOptions();
-        page.Children.Add(options);
+        Grid.SetRow(options, 2);
+        conversionPage.Children.Add(options);
+        conversionPage.SizeChanged += (_, _) => ResizeOptions();
+        profileControls.SizeChanged += (_, _) => ResizeOptions();
 
-        var drop = new Grid();
+        workspace = new Grid();
+        Grid.SetRow(workspace, 3);
+        conversionPage.Children.Add(workspace);
+        dropPanel = new Grid();
+        workspace.Children.Add(dropPanel);
+        dropContent = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 12, 16, 12) };
         dropSurface = new Border
         {
-            CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(28, 29, 28, 29),
-            Child = new StackPanel { VerticalAlignment = VerticalAlignment.Center },
+            CornerRadius = new CornerRadius(14),
+            Child = new ScrollViewer
+            {
+                Content = dropContent,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
         };
-        dropContent = (StackPanel)dropSurface.Child;
-        drop.Children.Add(dropSurface);
+        dropPanel.Children.Add(dropSurface);
         dropOutline = new System.Windows.Shapes.Rectangle
         {
             Margin = new Thickness(1),
-            RadiusX = 17,
-            RadiusY = 17,
-            StrokeThickness = 2,
+            RadiusX = 13,
+            RadiusY = 13,
+            StrokeThickness = 1.5,
             StrokeDashArray = new DoubleCollection([4, 3.5]),
             IsHitTestVisible = false,
         };
-        drop.Children.Add(dropOutline);
+        dropPanel.Children.Add(dropOutline);
         HighlightDrop(false);
-        page.Children.Add(drop);
 
-        var footer = new DockPanel { Margin = new Thickness(0, 24, 0, 0), LastChildFill = false };
+        receiptPage = new StackPanel { Margin = new Thickness(18), VerticalAlignment = VerticalAlignment.Center };
+        AddSpaced(receiptPage, Heading(T("Receipt data", "Belegdaten")));
+        AddSpaced(receiptPage, CenterText(T("Extract fields from a PDF or apply a saved mask to several receipts.",
+            "Felder aus einem PDF auslesen oder eine gespeicherte Maske auf mehrere Belege anwenden."), Appearance.SecondaryKey));
+        var receiptTools = CenterRow();
+        AddReceiptTools(receiptTools);
+        MainActionRow(receiptTools, large: true);
+        AddSpaced(receiptPage, receiptTools);
+        root.Children.Add(receiptPage);
+        SwitchWorkspace(showingReceipts);
+
+        var footer = new DockPanel { Margin = new Thickness(0, 7, 0, 0) };
+        queueButton = ActionButton("", ShowQueue, "showConversionQueue",
+            T("Review pending jobs, change their order, or pause between jobs.",
+                "Wartende Aufträge prüfen, umordnen oder zwischen Aufträgen anhalten."));
+        queueButton.MinHeight = 24;
+        queueButton.SetResourceReference(StyleProperty, "PmtMainAction");
+        DockPanel.SetDock(queueButton, Dock.Right);
+        footer.Children.Add(queueButton);
         footerVersion = Text("", Appearance.MutedKey, size: 11);
-        UpdateVersion();
-        DockPanel.SetDock(footerVersion, Dock.Left);
         footer.Children.Add(footerVersion);
-        var backend = Text(T("Pandoc for text documents, mail, and ENEX",
-            "Pandoc für Textdokumente, E-Mail und ENEX"), Appearance.MutedKey, size: 11);
-        DockPanel.SetDock(backend, Dock.Right);
-        footer.Children.Add(backend);
-        page.Children.Add(footer);
+        Grid.SetRow(footer, 1);
+        root.Children.Add(footer);
+        UpdateVersion();
+        RefreshQueueDisplay();
 
+        resultPanel = null;
+        resultSearch = null;
         if (activeRun == null)
             RenderState();
         RefreshEnablement();
+    }
+
+    // Kopfzeile und Aktionsleiste bleiben bei offenen Optionen im Arbeitsbereich.
+    private double OptionsHeight => conversionPage.ActualHeight > 0
+        ? Math.Clamp(conversionPage.ActualHeight - profileControls.ActualHeight - quickSettings.ActualHeight - 225, 58, 180)
+        : 175;
+
+    private void ResizeOptions()
+    {
+        if (options.Content is ScrollViewer scroll)
+            scroll.MaxHeight = OptionsHeight;
+    }
+
+    private void SwitchWorkspace(bool receipts)
+    {
+        showingReceipts = receipts;
+        conversionPage.Visibility = receipts ? Visibility.Collapsed : Visibility.Visible;
+        receiptPage.Visibility = receipts ? Visibility.Visible : Visibility.Collapsed;
+        Button current = receipts ? receiptTab : convertTab;
+        Button other = receipts ? convertTab : receiptTab;
+        current.SetResourceReference(BackgroundProperty, Appearance.DropHighlightKey);
+        other.ClearValue(BackgroundProperty);
+        AutomationProperties.SetItemStatus(current, T("Selected", "Ausgewählt"));
+        AutomationProperties.SetItemStatus(other, "");
+    }
+
+    private void ShowDropPanel()
+    {
+        if (resultPanel != null)
+        {
+            workspace.Children.Remove(resultPanel);
+            resultPanel = null;
+        }
+        resultSearch = null;
+        dropPanel.Visibility = Visibility.Visible;
     }
 
     private Menu BuildMenu()
@@ -363,14 +416,38 @@ public sealed partial class MainWindow : Window
     {
         Appearance.Apply(preferences.Appearance);
         Appearance.ApplyCaption(this);
+        RefreshTitleBarMetrics();
     }
+
+    private TaskCompletionSource? queueCloseDecision;
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (queueCloseDecision != null)
+        {
+            e.Cancel = true;
+            return;
+        }
+        if (!closing && pendingJobs.Count > 0)
+        {
+            var decision = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            queueCloseDecision = decision;
+            closing = MessageBox.Show(this, T("Remove all waiting jobs and close?", "Alle wartenden Aufträge entfernen und schließen?"),
+                Title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+            queueCloseDecision = null;
+            decision.SetResult();
+            if (!closing)
+            {
+                e.Cancel = true;
+                _ = Dispatcher.InvokeAsync(DrainQueueAsync);
+                return;
+            }
+            pendingJobs.Clear();
+        }
+        closing = true;
         if (activeRun == null)
             return;
         e.Cancel = true;
-        closing = true;
         CancelRun();
     }
 
@@ -389,6 +466,7 @@ public sealed partial class MainWindow : Window
                 preferences.ProfileName = selectedProfile.Name;
                 preferences.ProfileRevision = ProfileRevision(selectedProfile);
                 preferences.PreviousDestination = previousProfileDestination;
+                preferences.ProfileHasDestination = selectedProfile.OutputDirectory != null;
             }
             preferences.Save();
         }
@@ -403,7 +481,7 @@ public sealed partial class MainWindow : Window
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
-        var accepted = e.Data.GetDataPresent(DataFormats.FileDrop) && CanOpen;
+        var accepted = !showingReceipts && e.Data.GetDataPresent(DataFormats.FileDrop) && CanSubmit;
         e.Effects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
         HighlightDrop(accepted);
         e.Handled = true;
@@ -419,7 +497,7 @@ public sealed partial class MainWindow : Window
 
     internal async Task OpenInputsAsync(IReadOnlyList<string> inputs)
     {
-        if (!CanOpen)
+        if (!CanSubmit)
         {
             openRejection = T("Wait for the current operation before opening more files.",
                 "Warte, bis der laufende Vorgang abgeschlossen ist.");
@@ -433,7 +511,7 @@ public sealed partial class MainWindow : Window
 
     private async Task ChooseDocumentsAsync()
     {
-        if (!CanOpen)
+        if (!CanSubmit)
             return;
         var picker = new OpenFileDialog
         {
@@ -441,23 +519,33 @@ public sealed partial class MainWindow : Window
             Title = T("Choose Documents", "Dokumente auswählen"),
             Filter = T("All files|*.*", "Alle Dateien|*.*"),
         };
-        if (picker.ShowDialog(this) == true)
-            await OpenInputsAsync(picker.FileNames);
+        await PickInputsAsync(() => picker.ShowDialog(this) == true ? picker.FileNames : null);
     }
 
     private async Task ChooseFolderAsync()
     {
-        if (!CanOpen)
+        if (!CanSubmit)
             return;
         var picker = new OpenFolderDialog { Title = T("Choose Folder", "Ordner auswählen") };
-        if (picker.ShowDialog(this) == true)
-            await OpenInputsAsync([picker.FolderName]);
+        await PickInputsAsync(() => picker.ShowDialog(this) == true ? [picker.FolderName] : null);
+    }
+
+    private async Task PickInputsAsync(Func<string[]?> picker)
+    {
+        pickingInput = true;
+        string[]? paths;
+        try { paths = picker(); }
+        finally { pickingInput = false; }
+        if (paths != null)
+            await OpenInputsAsync(paths);
+        else
+            await DrainQueueAsync();
     }
 
     internal async Task ConvertAsync(IReadOnlyList<string> inputs, ContentSelection? selection = null,
         string? exactOutput = null, bool importCompleteDocument = false)
     {
-        if (!CanOpen || inputs.Count == 0)
+        if (!CanSubmit || inputs.Count == 0)
             return;
         string[] paths;
         try
@@ -472,29 +560,29 @@ public sealed partial class MainWindow : Window
         }
 
         var job = new ConversionJob(paths, selection, exactOutput, Options with { },
-            ConversionInput.IsBatch(paths), selectedProfile, importCompleteDocument);
-        await RunConversionAsync(job);
+            ConversionInput.IsBatch(paths), selectedProfile, importCompleteDocument, preferences.ReviewBatch);
+        if (!ValidateJob(job))
+            return;
+        pendingJobs.Add(job);
+        RefreshQueueDisplay();
+        await DrainQueueAsync();
     }
 
-    private async Task RunConversionAsync(ConversionJob job, string[]? retryInputs = null, ConversionItem[]? retained = null)
+    private async Task RunConversionAsync(ConversionJob job, string[]? retryInputs = null, ConversionItem[]? retained = null,
+        ConversionJob? resultJob = null, ConversionItem? replacedResult = null, bool renameConflicts = false,
+        JsonElement? selection = null)
     {
-        if (unresolvedProfile != null)
-        {
-            ShowError(UnresolvedProfileMessage);
-            return;
-        }
-        if (job.Batch && job.Profile?.OutputDirectory != null && job.Options.Destination == null && job.ExactOutput == null)
-        {
-            ShowError(T("Choose a destination folder before running a batch with this profile.",
-                "Wähle für den Stapellauf mit diesem Profil zuerst einen Zielordner."));
-            return;
-        }
         DiscardClipboardDraft();
         var cancellation = new CancellationTokenSource();
         activeRun = cancellation;
-        lastRun = job;
+        batchPause = job.Batch ? new CliBatchPause() : null;
+        if (queuePaused)
+            batchPause?.Request(true);
+        lastRun = resultJob ?? job;
         results = retained ?? [];
         cancelled = false;
+        SwitchWorkspace(false);
+        ShowDropPanel();
         dropContent.Children.Clear();
         AddSpaced(dropContent, Heading(job.Batch
             ? T("Converting documents…", "Dokumente werden umgewandelt…")
@@ -512,44 +600,32 @@ public sealed partial class MainWindow : Window
         AddSpaced(dropContent, progressBar);
         status = CenterText(T("Preparing conversion…", "Umwandlung wird vorbereitet…"), Appearance.SecondaryKey);
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(status, "conversionProgressStatus");
         AddSpaced(dropContent, status);
         cancelButton = ActionButton(T("Cancel Conversion", "Umwandlung abbrechen"), CancelRun, "cancelConversion");
-        AddSpaced(dropContent, CenterRow(cancelButton));
+        var runActions = CenterRow(cancelButton);
+        if (batchPause != null)
+        {
+            pauseButton = AsyncButton(QueuePauseCaption, ToggleQueuePauseAsync, "pauseBatchConversion",
+                T("Lets the current documents finish before pausing this batch and queued jobs.",
+                    "Lässt laufende Dokumente fertig werden und hält danach den Stapel und wartende Aufträge an."));
+            runActions.Children.Add(pauseButton);
+        }
+        if (processingQueue)
+            runActions.Children.Add(AsyncButton(T("Add Files to Queue…", "Dateien einreihen…"),
+                ChooseDocumentsAsync, "queueChooseFiles"));
+        AddSpaced(dropContent, runActions);
         cancelButton.Focus();
         RefreshEnablement();
 
         try
         {
-            using var expectedProfile = job.Profile is { } profile ? new ProfileSnapshot(profile.Data) : null;
-            using var expectedSource = job.Selection is { SourceIdentity.ValueKind: JsonValueKind.Object } selection
-                ? new ProfileSnapshot(selection.SourceIdentity) : null;
-            using var retryList = retryInputs == null ? null : new ProfileSnapshot(JsonSerializer.SerializeToElement(retryInputs));
-            string? destination = job.ExactOutput;
-            if (destination == null && job.Options.Destination is { } parent)
-                destination = job.Batch ? parent : Path.Combine(parent, OutputName(job.Inputs[0], job.Options.Textbundle));
-            var arguments = new List<string> { "--json", "--progress" };
-            if (job.Profile != null)
-            {
-                arguments.AddRange(["--profiles-directory", Preferences.ProfilesDirectory,
-                    "--profile", job.Profile.Name, "--expected-profile", expectedProfile!.FileName]);
-                if (job.Profile.Local)
-                    arguments.Add("--profile-local");
-            }
-            if (expectedSource != null)
-                arguments.AddRange(["--expected-source", expectedSource.FileName]);
-            arguments.AddRange(job.Options.Arguments(job.Selection, applyProfile: job.Profile != null,
-                importCompleteDocument: job.ImportCompleteDocument));
-            if (destination != null)
-                arguments.AddRange(["--output", destination]);
-            if (retryList != null)
-                arguments.AddRange(["--retry-inputs", retryList.FileName]);
-            arguments.Add("--");
-            arguments.AddRange(job.Inputs);
-            var response = await Cli.RunAsync(arguments, cancellation.Token, new Progress<string>(line =>
-            {
-                if (activeRun == cancellation && !cancellation.IsCancellationRequested)
-                    UpdateProgress(ConversionProgress.Parse(line));
-            }));
+            var response = await InvokeConversionAsync(job, cancellation.Token, retryInputs,
+                planSelection: selection, renameConflicts: renameConflicts, progress: new Progress<string>(line =>
+                {
+                    if (activeRun == cancellation && !cancellation.IsCancellationRequested)
+                        UpdateProgress(ConversionProgress.Parse(line));
+                }));
             cancelled = response.Cancelled;
             var entries = response.Data.Field("results");
             var fallbackError = response.Error.Length > 0 ? response.Error
@@ -574,12 +650,17 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            if (cancelled && replacedResult != null && !results.Any(item => item.Input == replacedResult.Input))
+                results = [.. results, replacedResult];
             if (cancelled && retryInputs != null)
             {
                 var completed = results.Select(item => item.Input).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 results = [.. results, .. retryInputs.Where(input => !completed.Contains(input))
                     .Select(input => ConversionItem.Parse(default, input, T("Cancelled", "Abgebrochen")))];
             }
+            batchPause?.Detach();
+            batchPause = null;
+            pauseButton = null;
             activeRun = null;
             cancellation.Dispose();
             status = null;
@@ -593,6 +674,41 @@ public sealed partial class MainWindow : Window
                 RenderState();
             }
         }
+        await DrainQueueAsync();
+    }
+
+    private async Task<CliResponse> InvokeConversionAsync(ConversionJob job, CancellationToken cancellation,
+        string[]? retryInputs = null, bool plan = false, bool renameConflicts = false, IProgress<string>? progress = null,
+        JsonElement? planSelection = null)
+    {
+        using var expectedProfile = job.Profile is { } profile ? new ProfileSnapshot(profile.Data) : null;
+        using var expectedSource = job.Selection is { SourceIdentity.ValueKind: JsonValueKind.Object } selection
+            ? new ProfileSnapshot(selection.SourceIdentity) : null;
+        using var retryList = retryInputs == null ? null : new ProfileSnapshot(planSelection ?? JsonSerializer.SerializeToElement(retryInputs));
+        string? destination = job.ExactOutput;
+        if (destination == null && job.Options.Destination is { } parent)
+            destination = job.Batch ? parent : Path.Combine(parent, OutputName(job.Inputs[0], job.Options.Textbundle));
+        var arguments = new List<string> { "--json", plan ? "--plan" : "--progress" };
+        if (renameConflicts)
+            arguments.Add("--rename-conflicts");
+        if (job.Profile != null)
+        {
+            arguments.AddRange(["--profiles-directory", Preferences.ProfilesDirectory,
+                "--profile", job.Profile.Name, "--expected-profile", expectedProfile!.FileName]);
+            if (job.Profile.Local)
+                arguments.Add("--profile-local");
+        }
+        if (expectedSource != null)
+            arguments.AddRange(["--expected-source", expectedSource.FileName]);
+        arguments.AddRange(job.Options.Arguments(job.Selection, applyProfile: job.Profile != null,
+            importCompleteDocument: job.ImportCompleteDocument));
+        if (destination != null)
+            arguments.AddRange(["--output", destination]);
+        if (retryList != null)
+            arguments.AddRange(["--retry-inputs", retryList.FileName]);
+        arguments.Add("--");
+        arguments.AddRange(job.Inputs);
+        return await Cli.RunAsync(arguments, cancellation, progress, batchPause: plan ? null : batchPause);
     }
 
     private string DescribeError(Exception error) => error is FileNotFoundException { FileName: { } path }
@@ -605,6 +721,8 @@ public sealed partial class MainWindow : Window
         if (activeRun is not { IsCancellationRequested: false } run)
             return;
         run.Cancel();
+        batchPause?.Detach();
+        RefreshQueueDisplay();
         if (status != null)
             Announce(status, T("Cancelling…", "Wird abgebrochen…"));
         if (cancelButton != null)
@@ -629,9 +747,13 @@ public sealed partial class MainWindow : Window
         var detail = progress.Total > 0 ? $"{ProgressUnit(progress.Unit)} {Math.Min(progress.Done + 1, progress.Total)}/{progress.Total}"
             : ProgressPhase(progress.Phase);
         string current = string.IsNullOrEmpty(progress.File) ? detail : $"{progress.File} · {detail}";
-        Announce(status, progress.FilesTotal > 0
+        string message = progress.FilesTotal > 0
             ? T($"Completed {progress.FilesDone} of {progress.FilesTotal} documents", $"{progress.FilesDone} von {progress.FilesTotal} Dokumenten fertig")
-                + Environment.NewLine + current : current);
+                + Environment.NewLine + current : current;
+        if (queuePaused && batchPause != null)
+            message += Environment.NewLine + T("Pause requested after running documents.",
+                "Pause nach laufenden Dokumenten angefordert.");
+        Announce(status, message);
     }
 
     private string ProgressUnit(string unit) => unit switch
@@ -656,8 +778,13 @@ public sealed partial class MainWindow : Window
     {
         options.IsEnabled = CanOpen;
         profileControls.IsEnabled = CanOpen;
+        quickSettings.IsEnabled = CanOpen;
+        receiptTab.IsEnabled = CanOpen;
+        if (resultPanel == null)
+            dropContent.IsEnabled = CanOpen || activeRun != null;
         foreach (var item in documentMenuActions)
             item.IsEnabled = CanOpen;
+        RefreshQueueDisplay();
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -665,7 +792,7 @@ public sealed partial class MainWindow : Window
         Path.GetFileNameWithoutExtension(input) + (textbundle ? ".textbundle" : "-markdown");
 
     private sealed record ConversionJob(string[] Inputs, ContentSelection? Selection, string? ExactOutput,
-        ConversionPreferences Options, bool Batch, ProfileEntry? Profile, bool ImportCompleteDocument);
+        ConversionPreferences Options, bool Batch, ProfileEntry? Profile, bool ImportCompleteDocument, bool ReviewBatch);
 }
 
 internal sealed class DispatcherTimerSave

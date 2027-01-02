@@ -107,6 +107,10 @@ pub(crate) struct Options {
     pub(crate) flags: Vec<FlagOption>,
 }
 
+pub(crate) fn destination_path(value: &str) -> Option<&str> {
+    (!value.trim().is_empty()).then_some(value)
+}
+
 impl Options {
     pub(crate) fn arguments(
         &self,
@@ -116,14 +120,18 @@ impl Options {
         if sources.is_empty() {
             return Err(tr("Bitte Quellen wählen.", "Choose source documents.").into());
         }
-        let mut result = self.option_arguments(OptionUse::Conversion);
-        if let Some(path) = destination.filter(|s| !s.trim().is_empty()) {
+        let mut result = self.conversion_options();
+        if let Some(path) = destination.and_then(destination_path) {
             result.push("--output".into());
             result.push(path.into());
         }
         result.push("--".into());
         result.extend(sources.iter().map(|p| p.as_os_str().to_owned()));
         Ok(result)
+    }
+
+    pub(crate) fn conversion_options(&self) -> Vec<OsString> {
+        self.option_arguments(OptionUse::Conversion)
     }
 
     pub(crate) fn profile_arguments(&self) -> Vec<OsString> {

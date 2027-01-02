@@ -6,6 +6,37 @@ Die Abnahme verwendet [diese Befehle](WINDOWS-BUILD.md). „Offen“ bedeutet,
 dass für diese Kombination kein erfolgreicher Lauf belegt ist. Ein erfolgreicher
 Import eines Beispiels belegt weder sämtliche Dateivarianten noch optische Parität.
 
+## Arbeitsabläufe in 0.41.36
+
+Am 2026-12-29 liefen die neuen Funktionen unter Windows 11 auf ARM64.
+Die ARM64-Fassung lief nativ, die x64-Fassung in der Windows-Emulation.
+Geprüft wurden lokale WPF-Builds mit einer im Debug-Modus gebauten Swift-CLI.
+Die folgenden Ergebnisse ergänzen den älteren Vergleich weiter unten.
+
+- Unter Windows 11 ARM64 bestanden mit Swift 6.4.4 alle 69 Tests aus
+  `PoorMansTextPortableTests` und alle 28 Tests aus `PoorMansTextWindowsTests`.
+  Der Lauf umfasste auch die Dateisystem- und Prozessprüfungen, die
+  Belegextraktion und die blockweise CLI-Ausgabe. Kein Test wurde übersprungen.
+- Auf beiden Architekturen fand die Suche in der deutschen und englischen
+  WPF-Vorschau auch den Treffer im letzten Abschnitt einer großen Datei.
+- Auf ARM64 prüfte UI Automation bei 200 % Skalierung das kompakte Hauptfenster,
+  die Ergebnisfilter, Optionen, den Belegbereich, die Stapelprüfung, die
+  Warteschlange und das Wiederherstellen einer einzelnen Profiloption in beiden
+  Sprachen. Bei einer Pause im laufenden Stapel wurde anhand der fertigen
+  Dateien geprüft, dass das nächste Dokument erst nach dem Fortsetzen startet.
+- Auf x64 funktionierten Überspringen und Umbenennen belegter Ziele in beiden
+  Sprachen. Die CLI bewahrte bei `--literal-text --stdout` Unicode-Text mit
+  Markdown-Zeichen über mehrere Ausgabeblöcke. Die Bytes aus der Zwischenablage
+  wurden getrennt geprüft. Das Schließen der Standardeingabe brach auch einen
+  pausierten Stapel ab.
+- Der x64-Test des Belegprotokolls bestätigte den Vorlagenvorschlag mit einer
+  Regel für den Wert rechts neben der Beschriftung. Weitere Prüfungen galten
+  den Feldtreffern, zwei Rechnungspositionen, der Summenprüfung, dem gemeinsamen
+  CSV-Export und dem Schutz einer vorhandenen CSV-Datei.
+
+Diese Läufe decken weder native x64-Hardware noch die Installation oder die
+Übergabe an ein separat installiertes Fastra ab.
+
 ## Update-Prüfungen für 0.41.30
 
 Eine installierte x64-Testfassung von 0.41.28 mit dem neuen Update-Menü

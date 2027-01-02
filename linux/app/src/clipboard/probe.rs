@@ -24,7 +24,15 @@ pub fn self_test(
     })
     .collect::<Result<Vec<_>, _>>();
     let records = match records {
-        Ok(records) => Rc::new(records),
+        Ok(mut records) => {
+            records.push((
+                Offer::new("text/plain;charset=utf-8").unwrap(),
+                b"# Literal text <em>&</em>
+"
+                .to_vec(),
+            ));
+            Rc::new(records)
+        }
         Err(error) => {
             done(Err(error.to_string()));
             return;

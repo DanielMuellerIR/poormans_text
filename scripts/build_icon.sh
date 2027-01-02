@@ -43,10 +43,14 @@ create_icon 512 icon_256x256@2x.png
 create_icon 512 icon_512x512.png
 cp "$source_icon" "$iconset/icon_512x512@2x.png"
 
-iconutil -c icns "$iconset" -o "$output_icon"
-[ "$(sips -g format "$output_icon" | awk '/format:/{print $2}')" = "icns" ] || {
+icon_work="$(mktemp -d "$build_directory/compression.XXXXXXXX")"
+trap '/bin/rm -rf -- "$icon_work"' EXIT
+iconutil -c icns "$iconset" -o "$icon_work/original.icns"
+python3 "$script_directory/compress_icon.py" "$icon_work/original.icns" "$icon_work/AppIcon.icns"
+[ "$(sips -g format "$icon_work/AppIcon.icns" | awk '/format:/{print $2}')" = "icns" ] || {
     echo "Das erzeugte AppIcon.icns ist ungültig." >&2
     exit 65
 }
 
+mv -f -- "$icon_work/AppIcon.icns" "$output_icon"
 echo "ICON OK: $output_icon"

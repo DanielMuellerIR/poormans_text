@@ -109,7 +109,7 @@ final class AppOptionsTests: XCTestCase {
         XCTAssertEqual(model.selectedResult?.markdownFile, retried[1].result?.markdownFile)
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        model.copyMarkdown(to: pasteboard)
+        await model.copyMarkdown(to: pasteboard)
         XCTAssertEqual(pasteboard.string(forType: .string), try String(contentsOf: XCTUnwrap(retried[1].result).markdownFile, encoding: .utf8))
     }
 
@@ -196,7 +196,9 @@ final class AppOptionsTests: XCTestCase {
         let model = AppModel(defaults: .isolatedForAppTest())
         model.convert([first, folder, last])
         try await wait(model)
-        guard case .failed = model.state else { return XCTFail("Expected enumeration failure") }
+        guard case .failed(let input, _) = model.state else { return XCTFail("Expected enumeration failure") }
+        XCTAssertEqual(input?.standardizedFileURL, folder.standardizedFileURL)
+        XCTAssertTrue(model.canRetryBatchPlanning)
         let middle = folder.appendingPathComponent("middle.csv")
         try Data("Name,Value\nMiddle,77\n".utf8).write(to: middle)
         model.retryFailed()

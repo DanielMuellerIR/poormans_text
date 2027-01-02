@@ -77,7 +77,7 @@ final class ReceiptGeometryTests: XCTestCase {
         }
     }
 
-    func testMalformedScaleAndPDFWithoutEmbeddedTextAreReported() throws {
+    func testMalformedScaleAndBlankPDFAreReported() throws {
         let directory = try testDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let source = directory.appendingPathComponent("geometry.pdf")
@@ -87,7 +87,7 @@ final class ReceiptGeometryTests: XCTestCase {
         }
         try fixture(text: "").write(to: source)
         XCTAssertThrowsError(try ReceiptPDF.read(ReceiptPDF.open(at: source))) { error in
-            XCTAssertTrue(error.localizedDescription.contains("embedded text"))
+            XCTAssertTrue(error.localizedDescription.contains("OCR found no usable text"))
         }
         try fixture(cropLeft: 166).write(to: source)
         XCTAssertThrowsError(try ReceiptPDF.read(ReceiptPDF.open(at: source))) { error in

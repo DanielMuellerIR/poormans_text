@@ -61,13 +61,15 @@ enum VerifiedFileStaging {
     /// überschreitet — auch dann, wenn sie erst während des Kopierens wächst —
     /// oder wenn das Ziel schon existiert. Bei jedem Fehler bleibt keine
     /// halbfertige Zieldatei zurück.
+    /// `observeChunk` leiht die Bytes nur bis zur Rückkehr des Aufrufs.
     @discardableResult
     static func stage(
         from sourceURL: URL,
         to destinationURL: URL,
         maximumBytes: Int,
         describedAs subject: String,
-        followSourceSymlink: Bool = true
+        followSourceSymlink: Bool = true,
+        observeChunk: (UnsafeRawBufferPointer) throws -> Void = { _ in }
     ) throws -> Int {
         try withVerifiedSource(
             at: sourceURL,
@@ -75,7 +77,9 @@ enum VerifiedFileStaging {
             describedAs: subject,
             followSourceSymlink: followSourceSymlink
         ) { source, _ in
-            try stage(from: source, to: destinationURL, maximumBytes: maximumBytes, describedAs: subject)
+            try stage(
+                from: source, to: destinationURL, maximumBytes: maximumBytes,
+                describedAs: subject, observeChunk: observeChunk)
         }
     }
 
@@ -86,7 +90,8 @@ enum VerifiedFileStaging {
         to destinationURL: URL,
         maximumBytes: Int,
         describedAs subject: String,
-        check: () throws -> Void = {}
+        check: () throws -> Void = {},
+        observeChunk: (UnsafeRawBufferPointer) throws -> Void = { _ in }
     ) throws -> Int {
         guard source.isRegularFile, source.info.st_size <= Int64(maximumBytes) else {
             throw StagingError(.source, "\(subject) is not a regular file within the supported size limit")
@@ -99,7 +104,8 @@ enum VerifiedFileStaging {
             throw StagingError(.destination, error.localizedDescription)
         }
         return try stage(
-            from: source, into: destination, maximumBytes: maximumBytes, describedAs: subject, check: check)
+            from: source, into: destination, maximumBytes: maximumBytes,
+            describedAs: subject, check: check, observeChunk: observeChunk)
         #else
         let destinationDescriptor = open(
             destinationURL.path,
@@ -125,6 +131,7 @@ enum VerifiedFileStaging {
             },
             check: check
         ) { chunk in
+            try observeChunk(chunk)
             guard var position = chunk.baseAddress else { return true }
             var remaining = chunk.count
             while remaining > 0 {
@@ -150,7 +157,8 @@ enum VerifiedFileStaging {
     @discardableResult
     static func stage(
         from source: VerifiedFile, into destination: WindowsFileSystem.Handle,
-        maximumBytes: Int, describedAs subject: String, check: () throws -> Void = {}
+        maximumBytes: Int, describedAs subject: String, check: () throws -> Void = {},
+        observeChunk: (UnsafeRawBufferPointer) throws -> Void = { _ in }
     ) throws -> Int {
         var succeeded = false
         defer {
@@ -165,6 +173,7 @@ enum VerifiedFileStaging {
             budgetExceeded: { StagingError(.source, "\(subject) exceeds the supported size limit") },
             check: check
         ) { chunk in
+            try observeChunk(chunk)
             guard var position = chunk.baseAddress else { return true }
             var remaining = chunk.count
             while remaining > 0 {

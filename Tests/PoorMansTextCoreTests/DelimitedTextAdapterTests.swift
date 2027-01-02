@@ -50,6 +50,17 @@ final class DelimitedTextAdapterTests: XCTestCase {
         XCTAssertTrue(markdown.contains("Er sagte \"Hallo\""), markdown)
     }
 
+    func testSemicolonHeaderKeepsBothColumnsWhenTheLastRowIsShort() throws {
+        let source = root.appendingPathComponent("short.csv")
+        let bytes = Data("Name;Ort\nAlice\n".utf8)
+        try bytes.write(to: source)
+        let result = try DocumentConverter().convert(ConversionRequest(inputURL: source))
+        let markdown = try String(contentsOf: result.markdownFile, encoding: .utf8)
+        XCTAssertTrue(markdown.contains("| Name | Ort |"), markdown)
+        XCTAssertTrue(markdown.contains("| Alice |  |"), markdown)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
     func testTSVUsesTabsEvenWhenCellsContainCommas() throws {
         let tsv = "A\tB\n1,5\t2,5\n"
         let sourceURL = root.appendingPathComponent("Werte.tsv")
@@ -115,23 +126,23 @@ final class DelimitedTextAdapterTests: XCTestCase {
     }
 
     func testDelimiterSniffingPrefersTheConsistentSeparator() throws {
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: "a;b;c\n1;2;3\n"), ";")
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: "a,b\n1,2\n"), ",")
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: "a|b\n1|2\n"), "|")
+        XCTAssertEqual(try sniffDelimiter(in: "a;b;c\n1;2;3\n"), ";")
+        XCTAssertEqual(try sniffDelimiter(in: "a,b\n1,2\n"), ",")
+        XCTAssertEqual(try sniffDelimiter(in: "a|b\n1|2\n"), "|")
         // Kommas im Text, Semikolons als Struktur: das gleichmäßige Zeichen gewinnt.
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: "Name;Ort\nMüller, A.;Köln\nB;C, D, E\n"), ";")
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: "nur text\nohne trenner\n"), ",")
+        XCTAssertEqual(try sniffDelimiter(in: "Name;Ort\nMüller, A.;Köln\nB;C, D, E\n"), ";")
+        XCTAssertEqual(try sniffDelimiter(in: "nur text\nohne trenner\n"), ",")
         // Nur die ersten zwanzig Datensätze zählen; der Rest der Datei wird nicht
         // mehr zerlegt und darf das Ergebnis nicht ändern.
         let head = String(repeating: "a;b;c\n", count: 20)
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: head), ";")
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: head + String(repeating: "x,y,z\n", count: 100)), ";")
+        XCTAssertEqual(try sniffDelimiter(in: head), ";")
+        XCTAssertEqual(try sniffDelimiter(in: head + String(repeating: "x,y,z\n", count: 100)), ";")
     }
 
     func testQuotedSeparatorsAndNewlinesDoNotChangeCSVColumns() throws {
         let csv = "\"a,b,c\";d\n\"e,f,g\";\"h\ni\"\n"
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: csv), ";")
-        XCTAssertEqual(try DelimitedTextParser.sniffDelimiter(in: "a;\u{0301}b\nc;\u{0301}d\n"), ";")
+        XCTAssertEqual(try sniffDelimiter(in: csv), ";")
+        XCTAssertEqual(try sniffDelimiter(in: "a;\u{0301}b\nc;\u{0301}d\n"), ";")
         let source = root.appendingPathComponent("quoted.csv")
         let bytes = Data(csv.utf8)
         try bytes.write(to: source)
@@ -154,4 +165,117 @@ final class DelimitedTextAdapterTests: XCTestCase {
         XCTAssertEqual(try DelimitedTextParser.parse("", delimiter: ",").count, 0)
         XCTAssertEqual(try DelimitedTextParser.parse("x\r\n", delimiter: ",").count, 1)
     }
+    func testQuotedRecordSurvivesUTF8QuoteAndCRLFChunkBoundaries() throws {
+        let block = 262_144
+        var csv = "A;B\r\n\""
+        let first = String(repeating: "x", count: block - 1 - csv.utf8.count)
+        csv += first + "😀\r\n"
+        let second = String(repeating: "y", count: 2 * block - 1 - csv.utf8.count)
+        csv += second + "\"\"quote\";"
+        let third = String(repeating: "z", count: 3 * block - 1 - csv.utf8.count)
+        csv += third + "\r\nLAST;2"
+        let source = root.appendingPathComponent("Chunk.csv")
+        let bytes = Data(csv.utf8)
+        try bytes.write(to: source)
+        let result = try DocumentConverter().convert(ConversionRequest(inputURL: source))
+        let expected = "# Chunk\n\n## Sheet: Chunk\n\n| A | B |\n| --- | --- |\n| "
+            + first + "😀<br>" + second + "\"quote | " + third + " |\n| LAST | 2 |\n"
+        XCTAssertEqual(try Data(contentsOf: result.markdownFile), Data(expected.utf8))
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testLateWindows1252FallbackDecodesTheEarlierBytesWithTheSameEncoding() throws {
+        let source = root.appendingPathComponent("Latin.csv")
+        var bytes = Data("A;B\n".utf8)
+        bytes.append(contentsOf: [0xC3, 0xA9])
+        let padding = String(repeating: "x", count: 262_144)
+        bytes.append(contentsOf: (";" + padding + "\nC;").utf8)
+        bytes.append(0x80)
+        try bytes.write(to: source)
+        XCTAssertFalse(
+            try DocumentConverter().inspect(source).expectedWarnings.contains(.delimitedTextEncodingAssumed))
+        let result = try DocumentConverter().convert(ConversionRequest(inputURL: source))
+        XCTAssertTrue(result.diagnostics.contains(.delimitedTextEncodingAssumed))
+        let expected = "# Latin\n\n## Sheet: Latin\n\n| A | B |\n| --- | --- |\n| Ã© | "
+            + padding + " |\n| C | € |\n"
+        XCTAssertEqual(try Data(contentsOf: result.markdownFile), Data(expected.utf8))
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testRaggedRowsAndBacktickFencePreserveTextbundleSourceRanges() throws {
+        let source = root.appendingPathComponent("Text.csv")
+        let tick = String(UnicodeScalar(96))
+        let tail = tick + "\u{0301}" + String(repeating: tick, count: 3)
+        let bytes = Data(("A;B\r\n1;\"before\t🌊\r\nafter\"\r\nnext;\"\";" + tail).utf8)
+        try bytes.write(to: source)
+        let options = ConversionOptions(spreadsheetRendering: .tabSeparated, outputLayout: .textbundle, sourceMapping: true)
+        let result = try DocumentConverter().convert(ConversionRequest(inputURL: source, options: options))
+        let fence = String(repeating: tick, count: 4)
+        let expected = "# Text\n\n## Sheet: Text\n\n" + fence + "tsv\nA\tB\t\n1\tbefore\\t🌊\\nafter\t\nnext\t\t"
+            + tail + "\n" + fence + "\n"
+        let markdown = try Data(contentsOf: result.markdownFile)
+        XCTAssertEqual(markdown, Data(expected.utf8))
+        XCTAssertEqual(result.markdownFile.lastPathComponent, "text.md")
+        XCTAssertEqual(result.sourceMappings.map(\.source.cell), ["A1", "B1", "A2", "B2", "A3", "B3", "C3"])
+        XCTAssertTrue(result.sourceMappings.allSatisfy { $0.output.file == "text.md" })
+        XCTAssertEqual(
+            result.sourceMappings.map { $0.output.text(in: markdown) },
+            ["A", "B", "1", "before\\t🌊\\nafter", "next", "", tail])
+        XCTAssertTrue(try XCTUnwrap(result.sourceIdentity).matchesFile(at: source))
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testLateWiderRowFailsTheExpandedBudgetBeforePublication() throws {
+        let source = root.appendingPathComponent("Ragged.tsv")
+        let destination = root.appendingPathComponent("output")
+        let columns = SpreadsheetLimits.maximumColumns
+        let height = SpreadsheetLimits.maximumCells / columns
+        let bytes = Data((String(repeating: "x\n", count: height) + String(repeating: "\t", count: columns - 1)).utf8)
+        try bytes.write(to: source)
+        XCTAssertThrowsError(
+            try DocumentConverter().convert(ConversionRequest(inputURL: source, destination: .directory(destination)))
+        ) { error in
+            guard case ConversionError.invalidInput(_, .csv, let reason) = error else {
+                return XCTFail("unexpected error: \(error)")
+            }
+            XCTAssertEqual(reason, SpreadsheetLimits.cellBudgetMessage)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+}
+
+
+extension DelimitedTextParser {
+    static func parse(_ text: String, delimiter: Character) throws -> [[SpreadsheetCell]] {
+        guard let separator = delimiter.asciiValue else {
+            throw DelimitedTextError("the delimiter must be a single ASCII Unicode scalar")
+        }
+        var copy = text
+        var parser = DelimitedTextParser(separator: separator, mode: .rows)
+        var rows = [[SpreadsheetCell]]()
+        try copy.withUTF8 { bytes in try parser.consume(bytes) { rows.append($0) } }
+        try parser.finish { rows.append($0) }
+        return rows
+    }
+}
+
+private func sniffDelimiter(in text: String) throws -> Character {
+    let bytes = Array(text.utf8)
+    var detected: Character = ","
+    for chunkSize in [1, 5, 6, 13, 262_144] {
+        var probe = DelimitedTextProbe(sniffDelimiter: true)
+        try bytes.withUnsafeBytes { buffer in
+            for start in stride(from: 0, to: buffer.count, by: chunkSize) {
+                let end = min(start + chunkSize, buffer.count)
+                try probe.consume(UnsafeRawBufferPointer(rebasing: buffer[start..<end]))
+            }
+        }
+        _ = try probe.finish()
+        let current = Character(UnicodeScalar(probe.delimiter))
+        if chunkSize == 1 { detected = current }
+        XCTAssertEqual(current, detected, "Chunk size \(chunkSize)")
+    }
+    return detected
 }

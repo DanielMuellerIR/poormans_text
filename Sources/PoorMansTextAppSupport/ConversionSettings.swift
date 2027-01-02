@@ -22,6 +22,8 @@ public final class ConversionSettings: ObservableObject {
         public var conversionReport = false
         var profilePandocExecutable: URL?
         public var destinationFolder: URL?
+        public var showBatchPlan = false
+        public var automaticParallelism = false
         public var batchParallelism = 1 {
             didSet { batchParallelism = min(max(batchParallelism, 1), 4) }
         }
@@ -86,6 +88,8 @@ public final class ConversionSettings: ObservableObject {
         values.ocrLanguageCodes = defaults.string(forKey: "ocrLanguageCodes") ?? ""
         values.pdfRemoveHeadersFooters = defaults.bool(forKey: "pdfRemoveHeadersFooters")
         values.pdfDehyphenate = defaults.bool(forKey: "pdfDehyphenate")
+        values.showBatchPlan = defaults.bool(forKey: "showBatchPlan")
+        values.automaticParallelism = defaults.bool(forKey: "automaticParallelism")
         values.batchParallelism = defaults.integer(forKey: "batchParallelism")
         if defaults.object(forKey: "presentationIncludeNotes") != nil {
             values.presentationIncludeNotes = defaults.bool(forKey: "presentationIncludeNotes")
@@ -110,6 +114,8 @@ public final class ConversionSettings: ObservableObject {
         defaults.set(values.ocrLanguageCodes, forKey: "ocrLanguageCodes")
         defaults.set(values.pdfRemoveHeadersFooters, forKey: "pdfRemoveHeadersFooters")
         defaults.set(values.pdfDehyphenate, forKey: "pdfDehyphenate")
+        defaults.set(values.showBatchPlan, forKey: "showBatchPlan")
+        defaults.set(values.automaticParallelism, forKey: "automaticParallelism")
         defaults.set(values.batchParallelism, forKey: "batchParallelism")
         defaults.set(values.frontmatter, forKey: "frontmatter")
         defaults.set(values.outputLayout.rawValue, forKey: "outputLayout")

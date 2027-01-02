@@ -63,9 +63,12 @@ function New-FormScan([string] $Path) {
     # Dasselbe Bild liegt in zwei verschachtelten Forms mit eigenen Matrizen.
     # Die Platzierung auf der Seite entscheidet, ob das Bild als Scan zählt.
     $image = 'FF22' * 32768 + '>'
+    $outerClip = '40 20 m 260 20 l 276 20 280 24 280 40 c 280 410 l 280 426 276 430 260 430 c 40 430 l 24 430 20 426 20 410 c 20 40 l 20 24 24 20 40 20 c h'
+    # Gleiche Umlaufrichtung. W* lässt bei zwei Konturen nur den schmalen Rahmen.
+    $innerClip = '48 34 m 252 34 l 266 34 268 38 268 52 c 268 398 l 268 412 266 416 252 416 c 48 416 l 34 416 32 412 32 398 c 32 52 l 32 38 34 34 48 34 c h'
     $records = @(
         '<< /Type /Catalog /Pages 2 0 R >>'
-        '<< /Type /Pages /Kids [3 0 R 4 0 R 11 0 R 13 0 R 15 0 R 17 0 R] /Count 6 >>'
+        '<< /Type /Pages /Kids [3 0 R 4 0 R 11 0 R 13 0 R 15 0 R 17 0 R 19 0 R] /Count 7 >>'
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $resources /Contents 6 0 R >>"
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $resources /Contents 7 0 R >>"
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
@@ -81,7 +84,9 @@ function New-FormScan([string] $Path) {
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $($resources.Replace('8 0 R','16 0 R')) /Contents 6 0 R >>"
         (New-PdfStream '/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [0 1 -1 0 350 0] /Resources << /XObject << /Inner 9 0 R >> >>' '/Inner Do')
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $($resources.Replace('/Outer 8 0 R','/Scan 10 0 R')) /Contents 18 0 R >>"
-        (New-PdfStream '' "$heading q 40 20 m 260 20 l 276 20 280 24 280 40 c 280 410 l 280 426 276 430 260 430 c 40 430 l 24 430 20 426 20 410 c 20 40 l 20 24 24 20 40 20 c h W n 300 0 0 450 0 0 cm /Scan Do Q")
+        (New-PdfStream '' "$heading q $outerClip W n 300 0 0 450 0 0 cm /Scan Do Q")
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] $($resources.Replace('/Outer 8 0 R','/Scan 10 0 R')) /Contents 20 0 R >>"
+        (New-PdfStream '' "$heading q $outerClip $innerClip W* n 300 0 0 450 0 0 cm /Scan Do Q")
     )
     Write-PdfFixture $Path $records
 }
@@ -221,9 +226,9 @@ try {
     $forms = Join-Path $work 'forms.pdf'
     New-FormScan $forms
     $formHash = (Get-FileHash -LiteralPath $forms).Hash
-    [System.IO.File]::WriteAllText($selection, '[1,2,3,4,5,6]')
+    [System.IO.File]::WriteAllText($selection, '[1,2,3,4,5,6,7]')
     $null = Invoke-Media 'pdf-text' $forms $selection
-    foreach ($number in 1..6) {
+    foreach ($number in 1..7) {
         $page = Get-Content -Raw "page-$number.json" | ConvertFrom-Json
         Assert-Media ($page.text.Trim() -eq 'Digital heading for the scanned page') 'The digital heading was lost.'
         Assert-Media ($page.hasGraphics -and ($page.scanCandidate -eq ($number -in 1,6))) "Invalid scan candidate on Form XObject page $number."

@@ -22,6 +22,149 @@ final class CLIBatchTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    func testLiteralModeNeedsOneValidUTF8FileAndNeverAutoDetectsIt() throws {
+        let file = root.appendingPathComponent("words.txt")
+        let bytes = Data("  漢字\n<img src=\"https://example.invalid/a\">\n".utf8)
+        try bytes.write(to: file)
+        let run = try runCLI(["--literal-text", "--stdout", file.path])
+        let fence = String(repeating: "\u{60}", count: 3)
+        XCTAssertEqual(run.status, 0, run.standardError)
+        XCTAssertEqual(run.standardOutput, fence + "\n" + String(decoding: bytes, as: UTF8.self) + fence + "\n")
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        XCTAssertNotEqual(try runCLI(["--stdout", file.path]).status, 0)
+        XCTAssertEqual(try runCLI(["--literal-text", file.path, file.path]).status, 64)
+        for data in [Data(), Data([0xc3]), Data([65, 0, 66])] {
+            try data.write(to: file)
+            XCTAssertNotEqual(try runCLI(["--literal-text", file.path]).status, 0)
+            XCTAssertEqual(try Data(contentsOf: file), data)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("words-markdown").path))
+        }
+    }
+
+    func testLiteralStandardOutputPreservesLongUTF8AcrossReadBoundaries() throws {
+        let file = root.appendingPathComponent("unicode.txt")
+        let segment = String(repeating: "🌻", count: 65_535) + "Ö東京🌿a"
+        let text = (0..<5).map { String($0) + segment }.joined(separator: "\n") + "\n"
+        try Data(text.utf8).write(to: file)
+        let run = try runCLI(["--literal-text", "--stdout", file.path])
+        let fence = String(repeating: "\u{60}", count: 3)
+        XCTAssertEqual(run.status, 0, run.standardError)
+        XCTAssertTrue(run.standardOutput.utf8.elementsEqual((fence + "\n" + text + fence + "\n").utf8))
+        XCTAssertEqual(try Data(contentsOf: file), Data(text.utf8))
+    }
+
+    func testLargeMappingListsPreserveOffsetsAndMetadataInSingleAndBatchJSON() throws {
+        let file = root.appendingPathComponent("Öl & 東京.csv")
+        let small = root.appendingPathComponent("Small.csv")
+        let csv = (1...2401).map { "a\($0),ä\($0)\n" }.joined()
+        try Data(csv.utf8).write(to: file)
+        try Data("a,b\n1,2\n".utf8).write(to: small)
+        for batch in [false, true] {
+            let output = root.appendingPathComponent(batch ? "many" : "one")
+            let args = ["--json", "--source-map", "--output", output.path, file.path]
+            let run = try runCLI(args + (batch ? [small.path] : []))
+            XCTAssertEqual(run.status, 0, run.standardError)
+            let json = try decodeJSON(run.standardOutput)
+            XCTAssertEqual(json["ok"] as? Bool, true)
+            XCTAssertEqual(json["version"] as? String, ProductInfo.version)
+            let entries = batch ? try XCTUnwrap(json["results"] as? [[String: Any]]) : [json]
+            XCTAssertEqual(entries.count, batch ? 2 : 1)
+            if batch { XCTAssertEqual((entries[1]["sourceMappings"] as? [Any])?.count, 4) }
+            let item = try XCTUnwrap(entries.first)
+            let md = try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(item["markdownFile"] as? String)))
+            let mappings = try XCTUnwrap(item["sourceMappings"] as? [[String: [String: Any]]])
+            XCTAssertEqual(mappings.count, 4802)
+            for (index, map) in mappings.enumerated() {
+                let row = index / 2 + 1
+                let even = index.isMultiple(of: 2)
+                let offset = try XCTUnwrap(map["output"]?["utf8Offset"] as? Int)
+                let count = try XCTUnwrap(map["output"]?["utf8Length"] as? Int)
+                XCTAssertEqual(map["source"]?["cell"] as? String, (even ? "A" : "B") + String(row))
+                XCTAssertEqual(md.subdata(in: offset..<(offset + count)), Data(((even ? "a" : "ä") + String(row)).utf8))
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: file), Data(csv.utf8))
+    }
+
+    func testAutoJobsChoosesConservativeLimitForBatchesAndMissingInputs() throws {
+        func requests(_ suffix: String) throws -> [ConversionRequest] {
+            try (1...6).map { index in
+                let url = root.appendingPathComponent("item-\(index).\(suffix)")
+                try Data("a,b\n1,2".utf8).write(to: url)
+                return ConversionRequest(inputURL: url)
+            }
+        }
+        let csv = try requests("csv")
+        XCTAssertGreaterThan(BatchPreflight.availableMemory, 0)
+        XCTAssertLessThanOrEqual(BatchPreflight.availableMemory, ProcessInfo.processInfo.physicalMemory)
+        XCTAssertEqual(BatchPreflight.parallelism(for: csv, memory: 0, cores: 8), 1)
+        let bytes: UInt64 = 16 << 30
+        XCTAssertEqual(BatchPreflight.parallelism(for: csv, memory: bytes, cores: 8), 4)
+        XCTAssertEqual(BatchPreflight.parallelism(for: csv, memory: 8 << 30, cores: 8), 2)
+        XCTAssertEqual(BatchPreflight.parallelism(for: csv, memory: bytes, cores: 1), 1)
+        XCTAssertEqual(BatchPreflight.parallelism(for: csv, memory: 3 << 30, cores: 16), 1)
+        XCTAssertEqual(BatchPreflight.parallelism(for: try requests("xlsx"), memory: bytes, cores: 8), 2)
+        XCTAssertEqual(BatchPreflight.parallelism(for: try requests("pdf"), memory: bytes, cores: 8), 1)
+        let handle = try FileHandle(forWritingTo: csv[1].inputURL)
+        try handle.truncate(atOffset: 32 << 20)
+        try handle.close()
+        XCTAssertEqual(BatchPreflight.parallelism(for: csv, memory: bytes, cores: 8), 1)
+        try FileManager.default.removeItem(at: csv[1].inputURL)
+        XCTAssertEqual(BatchPreflight.parallelism(for: csv, memory: bytes, cores: 8), 1)
+    }
+
+    func testPlanningPreservesFilesAndRenamingReservesAllOriginalNames() throws {
+        let sources = ["A.csv", "A.tsv", "A-2.csv"].map { root.appendingPathComponent($0) }
+        let bytes = Data("a,b\n1,2\n".utf8)
+        for url in sources { try bytes.write(to: url) }
+        let out = root.appendingPathComponent("export")
+        let args = ["--json", "--jobs", "auto", "-o", out.path] + sources.map(\.path)
+        let plan = try runCLI(["--plan"] + args)
+        XCTAssertEqual(plan.status, 0, plan.standardError)
+        let rows = try XCTUnwrap(try decodeJSON(plan.standardOutput)["results"] as? [[String:Any]])
+        XCTAssertEqual(rows.map { $0["conflict"] as? Bool }, [false,true,false])
+        XCTAssertEqual(rows.map { $0["format"] as? String }, ["csv","csv","csv"])
+        XCTAssertTrue((rows[1]["suggestedOutputDirectory"] as? String)?.hasSuffix("/A-3-markdown") == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+        let conversion = try runCLI(["--rename-conflicts"] + args)
+        XCTAssertEqual(conversion.status, 0, conversion.standardError)
+        let names = try FileManager.default.contentsOfDirectory(atPath: out.path).sorted()
+        XCTAssertEqual(names, ["A-2-markdown", "A-3-markdown", "A-markdown"])
+        let collision = try runCLI(args, display: "de")
+        let errors = try XCTUnwrap(try decodeJSON(collision.standardOutput)["results"] as? [[String:Any]])
+        XCTAssertEqual(errors.compactMap { $0["recovery"] as? String }, Array(repeating: "destination", count: 3))
+        for url in sources { XCTAssertEqual(try Data(contentsOf: url), bytes) }
+        let illegal = try runCLI(["--plan","--json",sources[0].path])
+        XCTAssertEqual(illegal.status, 64)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("A-markdown").path))
+    }
+
+    func testConfirmedPlanDoesNotPickUpAFileAddedToTheSourceFolder() throws {
+        let folder = root.appendingPathComponent("sources")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let original = folder.appendingPathComponent("confirmed.csv")
+        let added = folder.appendingPathComponent("unconfirmed.csv")
+        let csv = Data("Name,Value\nAlpha,42\n".utf8)
+        try csv.write(to: original)
+        let destination = root.appendingPathComponent("out")
+        let arguments = ["--json", "--output", destination.path, folder.path]
+        let plan = try runCLI(["--plan"] + arguments)
+        XCTAssertEqual(plan.status, 0, plan.standardError)
+        let json = try decodeJSON(plan.standardOutput)
+        let entries = try XCTUnwrap(json["results"] as? [[String: Any]])
+        let inputs = entries.compactMap { $0["input"] as? String }
+        XCTAssertEqual(inputs, [original.resolvingSymlinksInPath().path])
+        let confirmed = root.appendingPathComponent("confirmed.json")
+        try JSONEncoder().encode(inputs).write(to: confirmed)
+        try csv.write(to: added)
+
+        let conversion = try runCLI(["--retry-inputs", confirmed.path] + arguments)
+        XCTAssertEqual(conversion.status, 0, conversion.standardError)
+        let results = try XCTUnwrap(try decodeJSON(conversion.standardOutput)["results"] as? [[String: Any]])
+        XCTAssertEqual(results.compactMap { $0["input"] as? String }, inputs)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), ["confirmed-markdown"])
+    }
+
     func testSeveralInputsProduceAListAndTheFirstFailureSetsTheExitCode() throws {
         let first = try copyImage(to: "Eins.png")
         let broken = root.appendingPathComponent("Kaputt.png")
@@ -113,6 +256,106 @@ final class CLIBatchTests: XCTestCase {
         try JSONEncoder().encode([alias.path, target.path]).write(to: list)
         let both = try EnumeratedInput.retrySubset([.init(url: alias), .init(url: target)], matching: list)
         XCTAssertEqual(both.map(\.url), [alias, target])
+
+        let plan = try runCLI(["--plan", "--json", alias.path, target.path])
+        let rows = try XCTUnwrap(decodeJSON(plan.standardOutput)["results"] as? [[String: Any]])
+        XCTAssertEqual(rows.first?["enumeratedInput"] as? String, alias.path)
+        let ids = rows.compactMap { $0["inputID"] as? String }
+        XCTAssertEqual(Set(ids).count, 2)
+        for selection in [[ids[1]], ids] {
+            try JSONEncoder().encode(["inputIDs": selection]).write(to: list)
+            let confirmed = try EnumeratedInput.retrySubset([.init(url: alias), .init(url: target)], matching: list)
+            XCTAssertEqual(confirmed.map(\.url), selection.count == 1 ? [target] : [alias, target])
+        }
+        XCTAssertThrowsError(try EnumeratedInput.retrySubset([.init(url: target)], matching: list))
+    }
+
+    func testPlanSelectionRejectsRetargetedDirectAndParentSymlinks() throws {
+        let firstTarget = root.appendingPathComponent("A.csv")
+        let secondTarget = root.appendingPathComponent("B.csv")
+        let other = root.appendingPathComponent("Other.csv")
+        try Data("Name,Value\nAlpha,1\n".utf8).write(to: firstTarget)
+        try Data("Name,Value\nBravo,2\n".utf8).write(to: secondTarget)
+        try Data("Name,Value\nOther,3\n".utf8).write(to: other)
+
+        // Relativer Symlink auf A.csv, der nach der Vorprüfung auf B.csv umgebogen wird.
+        let alias = root.appendingPathComponent("Link.csv")
+        try FileManager.default.createSymbolicLink(atPath: alias.path, withDestinationPath: "A.csv")
+        let plan = try runCLI(["--plan", "--json", alias.path, other.path])
+        XCTAssertEqual(plan.status, 0, plan.standardError)
+        let rows = try XCTUnwrap(decodeJSON(plan.standardOutput)["results"] as? [[String: Any]])
+        let linkID = try XCTUnwrap(rows.first?["inputID"] as? String)
+        let list = root.appendingPathComponent("plan-selection.json")
+        try JSONEncoder().encode(["inputIDs": [linkID]]).write(to: list)
+
+        // Unveränderter Link wird über den vollständigen CLI-Lauf akzeptiert.
+        let confirmedOutput = root.appendingPathComponent("Confirmed")
+        let confirmed = try runCLI([
+            "--json", "--retry-inputs", list.path, "-o", confirmedOutput.path, alias.path, other.path,
+        ])
+        XCTAssertEqual(confirmed.status, 0, confirmed.standardOutput)
+        let confirmedEntries = try XCTUnwrap(decodeJSON(confirmed.standardOutput)["results"] as? [[String: Any]])
+        let markdown = try XCTUnwrap(confirmedEntries.first?["markdownFile"] as? String)
+        XCTAssertTrue(try String(contentsOfFile: markdown, encoding: .utf8).contains("Alpha"))
+
+        // Nach Umbiegen des Links auf B.csv lehnt die CLI die bestätigte ID ab.
+        try FileManager.default.removeItem(at: alias)
+        try FileManager.default.createSymbolicLink(atPath: alias.path, withDestinationPath: "B.csv")
+        let rejectedOutput = root.appendingPathComponent("RejectedRetarget")
+        let rejected = try runCLI([
+            "--json", "--retry-inputs", list.path, "-o", rejectedOutput.path, alias.path, other.path,
+        ])
+        XCTAssertNotEqual(rejected.status, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rejectedOutput.path))
+
+        // Symlink im Elternordner: Zielwechsel vor dem Start muss ebenfalls abgewiesen werden.
+        let dirA = root.appendingPathComponent("DirA")
+        let dirB = root.appendingPathComponent("DirB")
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        try Data("Name,Value\nFromDirA,10\n".utf8).write(to: dirA.appendingPathComponent("Item.csv"))
+        try Data("Name,Value\nFromDirB,20\n".utf8).write(to: dirB.appendingPathComponent("Item.csv"))
+        let linkedDir = root.appendingPathComponent("LinkedDir")
+        try FileManager.default.createSymbolicLink(atPath: linkedDir.path, withDestinationPath: "DirA")
+        let nestedItem = linkedDir.appendingPathComponent("Item.csv")
+
+        let parentPlan = try runCLI(["--plan", "--json", nestedItem.path, other.path])
+        XCTAssertEqual(parentPlan.status, 0, parentPlan.standardError)
+        let parentRows = try XCTUnwrap(decodeJSON(parentPlan.standardOutput)["results"] as? [[String: Any]])
+        let parentID = try XCTUnwrap(parentRows.first?["inputID"] as? String)
+        try JSONEncoder().encode(["inputIDs": [parentID]]).write(to: list)
+
+        try FileManager.default.removeItem(at: linkedDir)
+        try FileManager.default.createSymbolicLink(atPath: linkedDir.path, withDestinationPath: "DirB")
+        let parentRejectedOutput = root.appendingPathComponent("RejectedParentRetarget")
+        let parentRejected = try runCLI([
+            "--json", "--retry-inputs", list.path, "-o", parentRejectedOutput.path, nestedItem.path, other.path,
+        ])
+        XCTAssertNotEqual(parentRejected.status, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: parentRejectedOutput.path))
+    }
+
+    func testRetrySelectionEnforcesExact16MiBByteLimit() throws {
+        let sample = root.appendingPathComponent("Sample.csv")
+        try Data("Name,Value\nLimit,1\n".utf8).write(to: sample)
+        let id = EnumeratedInput.planInputID(sample)
+        let prefix = Data("{\"inputIDs\":[\"\(id)\"]}".utf8)
+        let limit = 16 * 1024 * 1024
+        let list = root.appendingPathComponent("selection-limit.json")
+
+        // Exakt 16 MiB (mit abschließendem JSON-Whitespace) wird noch eingelesen.
+        var atLimit = prefix
+        atLimit.append(Data(repeating: 0x20, count: limit - prefix.count))
+        XCTAssertEqual(atLimit.count, limit)
+        try atLimit.write(to: list)
+        let accepted = try EnumeratedInput.retrySubset([.init(url: sample)], matching: list)
+        XCTAssertEqual(accepted.map(\.url), [sample])
+
+        // Bereits ein Byte über 16 MiB wird von der CLI-Lesegrenze abgewiesen.
+        atLimit.append(0x20)
+        XCTAssertEqual(atLimit.count, limit + 1)
+        try atLimit.write(to: list)
+        XCTAssertThrowsError(try EnumeratedInput.retrySubset([.init(url: sample)], matching: list))
     }
     #endif
 
@@ -223,14 +466,36 @@ final class CLIBatchTests: XCTestCase {
         XCTAssertEqual(parentResult.status, 73, parentResult.standardError)
         XCTAssertTrue(parentResult.standardOutput.isEmpty)
         XCTAssertTrue(parentResult.standardError.hasPrefix("Error: "))
+
+        let occupied = root.appendingPathComponent("occupied")
+        try Data("existing".utf8).write(to: occupied)
+        let second = root.appendingPathComponent("table.csv")
+        try Data("Name,Value\nAlpha,42\n".utf8).write(to: second)
+        for output in [missingParent, occupied] {
+            let result = try runCLI(["--plan", "--json", "--output", output.path, image.path, second.path])
+            XCTAssertEqual(result.status, 73, result.standardError)
+            XCTAssertEqual(try decodeJSON(result.standardOutput)["ok"] as? Bool, false)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missingParent.deletingLastPathComponent().path))
+        XCTAssertEqual(try Data(contentsOf: occupied), Data("existing".utf8))
     }
 
     func testJSONParserErrorUsesExplicitDisplayLanguage() throws {
-        let result = try runCLI(["--json", "--unknown"], language: "en", display: "de")
-        XCTAssertEqual(result.status, 64)
-        let json = try decodeJSON(result.standardOutput)
-        XCTAssertEqual(json["error"] as? String, "Unknown option: --unknown")
-        XCTAssertEqual(json["displayError"] as? String, "Unbekannte Option: --unknown")
+        let cases = [
+            ("--unknown", "Unknown option: --unknown", "Unbekannte Option: --unknown"),
+            ("--jobs=0", "--jobs requires an integer from 1 through 4", "--jobs erwartet eine ganze Zahl von 1 bis 4."),
+            ("--spreadsheet-format=csv", "Unknown spreadsheet format: csv. Use table or tsv.",
+             "Unbekanntes Tabellenformat: csv. Verwende table oder tsv."),
+            ("--pdf-pages=0", "--pdf-pages: selection positions must be positive integers",
+             "--pdf-pages: Ungültige Auswahl 0. Verwende positive Positionen oder Bereiche wie 1,3-5."),
+        ]
+        for (argument, error, displayError) in cases {
+            let result = try runCLI(["--json", argument], language: "en", display: "de")
+            XCTAssertEqual(result.status, 64)
+            let json = try decodeJSON(result.standardOutput)
+            XCTAssertEqual(json["error"] as? String, error)
+            XCTAssertEqual(json["displayError"] as? String, displayError)
+        }
     }
 
     func testTextModeReportsEachFailureAndASummaryOnStandardError() throws {

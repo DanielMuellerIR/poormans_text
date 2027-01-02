@@ -123,14 +123,22 @@ final class PandocInstallerTests: XCTestCase {
         let pidURL = temporaryDirectory.appendingPathComponent("pid.txt")
         let brew = try makeExecutable(named: "brew", script: """
         #!/bin/sh
+        if [ "$1" = "--probe" ]; then exit 0; fi
         echo $$ > '\(pidURL.path)'
         sleep 30
         exit 0
         """)
 
+        // Der erste Start eines neuen Skripts kann unter macOS länger als
+        // das Testlimit dauern. Dieselbe Datei vorab ohne Installation starten,
+        // damit die PID im Messlauf vom tatsächlich hängenden Prozess stammt.
+        let probe = try ProcessRunner.run(
+            executable: brew, arguments: ["--probe"], currentDirectory: temporaryDirectory, timeout: 20
+        )
+        XCTAssertEqual(probe.status, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pidURL.path))
+
         let started = Date()
-        // Auch der Shell-Start zählt zum Zeitlimit. Die Attrappe braucht unter
-        // macOS genügend Startzeit, damit ihre PID vor dem Abbruch vorliegt.
         XCTAssertThrowsError(
             try PandocInstaller.installPandoc(brewExecutable: brew, timeout: 2) { true }
         ) { error in
@@ -156,7 +164,9 @@ final class PandocInstallerTests: XCTestCase {
         // Erst abbrechen, wenn die Attrappe wirklich läuft: Ein Abbruch vor dem
         // Prozessstart würde gar nichts starten und die PID-Datei bliebe leer.
         DispatchQueue.global().async {
-            while !FileManager.default.fileExists(atPath: pidURL.path) {
+            let deadline = ProcessInfo.processInfo.systemUptime + 10
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                if let contents = try? Data(contentsOf: pidURL), contents.last == 0x0A { break }
                 Thread.sleep(forTimeInterval: 0.02)
             }
             cancellation.cancel()

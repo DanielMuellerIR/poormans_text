@@ -188,7 +188,11 @@ def run(mode, settings):
 
 
 clipboard = run("clipboard", {"PMT_UI_TEST_CLIPBOARD": "/probe/fixtures"})
-assert clipboard.count("exact-bytes-sealed-no-host-file") == 9, clipboard
+assert clipboard.count("exact-bytes-sealed-no-host-file") == 10, clipboard
+assert (
+    "PMT_UI_TEST_CLIPBOARD_ENCODING text/plain;charset=utf-8 exact-bytes-sealed-no-host-file"
+    in clipboard
+), clipboard
 for marker in [
     "64MiB-rejected",
     "cancelled-and-cleaned",

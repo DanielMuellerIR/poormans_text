@@ -35,10 +35,14 @@ enum LinuxOCR {
         try TesseractOCR.resolveLanguages(languages, available: available)
     }
 
-    static func recognize(pngURL: URL, languages: [String] = []) throws -> TextRecognition {
+    static func recognize(pngURL: URL, languages: [String] = [], receiptGeometry: Bool = false) throws
+        -> TextRecognition
+    {
         try ConversionExecution.check()
         let available = try availableLanguages()
-        let selected = try resolveLanguages(languages, available: available)
+        let receiptLanguages = ["deu", "eng"].filter(available.contains)
+        let requested = receiptGeometry && languages.isEmpty ? receiptLanguages : languages
+        let selected = try resolveLanguages(requested, available: available)
         return try OCRConcurrencyGate.shared.withPermit {
             try LinuxBackendWorkDirectory.withTemporaryDirectory { directory in
                 let source = directory.appendingPathComponent("source.png")
@@ -51,7 +55,7 @@ enum LinuxOCR {
                     executable: executable,
                     arguments: [
                         source.path, "stdout", "-l", selected.joined(separator: "+"),
-                        "--psm", available.contains("osd") ? "1" : "3", "tsv",
+                        "--psm", !receiptGeometry && available.contains("osd") ? "1" : "3", "tsv",
                     ],
                     currentDirectory: directory, captureStandardOutput: true,
                     timeout: ConversionExecution.current?.processTimeout ?? 30,
@@ -60,7 +64,9 @@ enum LinuxOCR {
                     throw ConversionError.fileSystemFailure(
                         "local Tesseract OCR failed: \(result.standardError)")
                 }
-                return try parseTSV(result.standardOutput, width: dimensions.width, height: dimensions.height)
+                return try TesseractOCR.parseTSV(
+                    result.standardOutput, width: dimensions.width, height: dimensions.height,
+                    captureWords: receiptGeometry)
             }
         }
     }

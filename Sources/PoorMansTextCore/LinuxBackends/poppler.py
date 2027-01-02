@@ -253,19 +253,25 @@ def receipt_words(page, text, media, crop, rotation, points_per_mm):
     bounds = previous = None
     line = 0
 
+    follows_rotation = False
+
     def finish_word():
-        nonlocal word, bounds
+        nonlocal word, bounds, follows_rotation
         if not word:
             return
         x1, y1, x2, y2 = bounds
-        horizontal_margin = max(12, (y2 - y1) * 1.5)
-        vertical_margin = (y2 - y1) * 0.75
+        vertical_text = follows_rotation and rotation in (90, 270)
+        height = x2 - x1 if vertical_text else y2 - y1
+        horizontal_margin = height * 0.75 if vertical_text else max(12, height * 1.5)
+        vertical_margin = max(12, height * 1.5) if vertical_text else height * 0.75
         if ((left > media[0] and x1 - left < horizontal_margin) or
             (right < media[2] and right - x2 < horizontal_margin) or
             (bottom > media[1] and y1 - bottom < vertical_margin) or
             (top < media[3] and top - y2 < vertical_margin)):
             raise ValueError('The PDF crop boundary is too close to embedded text for reliable extraction.')
-        words.append(dict(text=''.join(word), rectangle=receipt_rectangle(bounds, points_per_mm), line=line))
+        words.append(dict(text=''.join(word), rectangle=receipt_rectangle(bounds, points_per_mm), line=line,
+                          followsRotation=follows_rotation))
+        follows_rotation = False
         word, bounds = [], None
 
     for char, box in zip(text, boxes):
@@ -296,15 +302,22 @@ def receipt_words(page, text, media, crop, rotation, points_per_mm):
             raise ValueError('The PDF crop boundary cuts through embedded text.')
         if previous is not None:
             px1, py1, px2, py2 = previous
-            height = max(y2 - y1, py2 - py1)
-            gap = max(x1 - px2, px1 - x2)
-            if gap > max(12, height * 1.5) or abs(y1 + y2 - py1 - py2) > 1.5 * height:
+            dx = abs(x1 + x2 - px1 - px2) / 2
+            dy = abs(y1 + y2 - py1 - py2) / 2
+            # Aufrecht sichtbare Wörter können im PDF entlang der Y-Achse laufen.
+            vertical = rotation in (90, 270) and dy > dx and dx <= min(x2 - x1, px2 - px1) * 0.5
+            height = max(x2 - x1, px2 - px1) if vertical else max(y2 - y1, py2 - py1)
+            gap = max(y1 - py2, py1 - y2) if vertical else max(x1 - px2, px1 - x2)
+            if gap > max(12, height * 1.5) or (dx if vertical else dy) > height * 0.75:
                 finish_word()
                 line += 1
             elif gap > max(4, height * 0.6):
                 # Wie beim PDF-Konverter sichtbare Lücken zwischen Glyphen bewahren,
                 # wenn Poppler getrennte Textobjekte ohne Leerzeichen zusammenfügt.
                 finish_word()
+            reversed_text = rotation == 180 and x1 + x2 < px1 + px2 and dx > dy
+            if word and (vertical or reversed_text):
+                follows_rotation = True
         word.append(char)
         bounds = ((min(bounds[0], x1), min(bounds[1], y1), max(bounds[2], x2), max(bounds[3], y2))
                   if bounds is not None else glyph)
@@ -478,6 +491,20 @@ def main():
                 raise
             print('Install qpdf 11 or later to extract PDF receipt data.', file=sys.stderr)
             sys.exit(69)
+    if len(sys.argv) == 4 and sys.argv[1] == 'receipt-ocr':
+        path = Path(sys.argv[2])
+        if path.stat().st_size > MAX_RECEIPT_SOURCE:
+            raise ValueError('The PDF source exceeds the 64 MiB limit.')
+        document = open_document(path)
+        index = int(sys.argv[3])
+        if not 1 <= index <= document.get_n_pages():
+            raise ValueError('The selected page does not exist in this PDF.')
+        page = document.get_page(index - 1)
+        width, height = page_size(page)
+        scale = min(300 / 72, 4000 / max(width, height))
+        w, h = max(1, int(width * scale)), max(1, int(height * scale))
+        render_page(page, Path.cwd() / 'receipt-ocr.png', w, h, preserve_resolution=True)
+        return dict(width=w, height=h)
     if len(sys.argv) == 4 and sys.argv[1] == 'preview':
         if Path(sys.argv[2]).stat().st_size > 128 * 1024**2:
             raise ValueError('preview source exceeds 128 MiB')

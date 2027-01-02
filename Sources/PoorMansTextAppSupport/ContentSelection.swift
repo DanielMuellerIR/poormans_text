@@ -30,23 +30,8 @@ public enum ContentOverview: Sendable {
     }
 
     public var allSelectablePositions: String {
-        switch self {
-        case .spreadsheet(let value):
-            return value.sheets.filter(\.isReadable).map { String($0.index) }.joined(separator: ",")
-        case .epub(let value):
-            var runs: [ClosedRange<Int>] = []
-            for chapter in value.selectableChapterNumbers.sorted() {
-                guard chapter > 0 else { return "" }
-                if let last = runs.last, chapter - last.upperBound <= 1 {
-                    runs[runs.count - 1] = last.lowerBound...chapter
-                } else {
-                    runs.append(chapter...chapter)
-                }
-            }
-            return (try? IndexSelection(ranges: runs))?.description ?? ""
-        default:
-            return positionCount > 0 ? "1-\(positionCount)" : ""
-        }
+        let choices = ContentSelectionChoices(self)
+        return (try? choices.expression(for: choices.available)) ?? ""
     }
 
     public static func read(_ input: URL, cancellation: ConversionCancellationToken) throws -> Self {
@@ -100,6 +85,7 @@ public final class ContentSelectionModel: ObservableObject {
     @Published public private(set) var overview: ContentOverview?
     @Published public private(set) var error: String?
     @Published public private(set) var isLoading = false
+    package private(set) var thumbnails: ContentSelectionThumbnails?
     public let input: URL
     private var task: Task<Void, Never>?
     private var cancellation: ConversionCancellationToken?
@@ -120,6 +106,12 @@ public final class ContentSelectionModel: ObservableObject {
                     try ContentOverview.read(input, cancellation: token)
                 }.value
                 guard generation == current, !token.isCancelled else { return }
+                if case .pdf(let pdf) = value, pdf.sourceIdentity.sha256 != nil,
+                    let bytes = pdf.sourceIdentity.byteCount,
+                    bytes <= ComparisonSourceSnapshot.maximumPreviewBytes
+                {
+                    thumbnails = ContentSelectionThumbnails(input: input, identity: pdf.sourceIdentity)
+                }
                 overview = value
                 isLoading = false
                 task = nil
@@ -139,9 +131,67 @@ public final class ContentSelectionModel: ObservableObject {
         cancellation = nil
         task?.cancel()
         task = nil
+        if let thumbnails { Task { await thumbnails.stop() } }
+        thumbnails = nil
         isLoading = false
         overview = nil
         error = nil
+    }
+}
+
+package struct ContentSelectionChoices {
+    package let available: IndexSet
+    package let visible: IndexSet?
+    private let count: Int
+
+    package init(_ overview: ContentOverview) {
+        count = overview.positionCount
+        switch overview {
+        case .spreadsheet(let value):
+            let readable = value.sheets.filter(\.isReadable)
+            available = IndexSet(readable.map(\.index))
+            visible =
+                readable.contains { $0.visibility == .unknown }
+                ? nil : IndexSet(readable.filter { $0.visibility == .visible }.map(\.index))
+        case .epub(let value):
+            available = IndexSet(value.selectableChapterNumbers)
+            visible = nil
+        default:
+            available = count > 0 ? IndexSet(integersIn: 1..<(count + 1)) : []
+            visible = nil
+        }
+    }
+
+    package func parse(_ text: String) throws -> (indices: IndexSelection, positions: IndexSet) {
+        let indices = try ContentSelectionParsing.requiredIndices(text, count: count)
+        var positions = IndexSet()
+        for range in indices.ranges {
+            let positionsInRange = range.lowerBound..<(range.upperBound + 1)
+            guard available.contains(integersIn: positionsInRange) else {
+                throw ContentSelectionFailure("The selection includes an unavailable item.")
+            }
+            positions.insert(integersIn: positionsInRange)
+        }
+        return (indices, positions)
+    }
+
+    package func expression(for positions: IndexSet) throws -> String {
+        guard !positions.isEmpty else { return "" }
+        guard positions.rangeView.count <= IndexSelection.maximumRangeCount else {
+            throw ContentSelectionFailure("The selection exceeds the number of supported ranges.")
+        }
+        return try IndexSelection(
+            ranges: positions.rangeView.map {
+                $0.lowerBound...($0.upperBound - 1)
+            }
+        ).description
+    }
+
+    package func parity(even: Bool) throws -> IndexSet {
+        guard count / 2 + (even ? 0 : count % 2) <= IndexSelection.maximumRangeCount else {
+            throw ContentSelectionFailure("This document has too many pages for that selection.")
+        }
+        return IndexSet(available.filter { $0.isMultiple(of: 2) == even })
     }
 }
 

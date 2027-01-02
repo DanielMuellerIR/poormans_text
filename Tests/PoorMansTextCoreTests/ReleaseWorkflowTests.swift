@@ -32,6 +32,63 @@ final class ReleaseWorkflowTests: XCTestCase {
         }
     }
 
+    func testVerifyDMGChecksumChecksOnlyTheDistPair() throws {
+        let repoRoot = workflowURL.deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let verifyRelease = try String(
+            contentsOf: repoRoot.appendingPathComponent("scripts/verify_release.sh"), encoding: .utf8)
+        XCTAssertTrue(verifyRelease.contains(#"source "$script_directory/verify_checksum.sh""#))
+        XCTAssertTrue(verifyRelease.contains(#"verify_dmg_checksum "$dmg" "$checksum""#))
+
+        let helper = repoRoot.appendingPathComponent("scripts/verify_checksum.sh")
+        let sandbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VerifyChecksum-\(UUID().uuidString)")
+        let dist = sandbox.appendingPathComponent("dist")
+        try FileManager.default.createDirectory(at: dist, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        let name = "Poor-Mans-Text-0.41.36.dmg"
+        let distDMG = dist.appendingPathComponent(name)
+        let distChecksum = dist.appendingPathComponent(name + ".sha256")
+        try Data("published dmg payload".utf8).write(to: distDMG)
+
+        func run(_ command: String) throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = ["-c", command, "test", helper.path, sandbox.path, distDMG.path, distChecksum.path]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+
+        // 1. Nur das Paar in dist/ existiert (Arbeitsverzeichnis ist das Repo-Root).
+        XCTAssertEqual(try run(#"(cd "$(dirname "$3")" && shasum -a 256 "$(basename "$3")" > "$(basename "$4")")"#), 0)
+        let verifyScript = #"set -euo pipefail; source "$1"; cd "$2"; verify_dmg_checksum "$3" "$4""#
+        XCTAssertEqual(try run(verifyScript), 0)
+
+        // 2. Ein abweichendes Paar im Repo-Root darf das gültige Paar in dist/ nicht verfälschen.
+        let rootDMG = sandbox.appendingPathComponent(name)
+        let rootChecksum = sandbox.appendingPathComponent(name + ".sha256")
+        try Data("stale root payload".utf8).write(to: rootDMG)
+        try Data((String(repeating: "0", count: 64) + "  \(name)\n").utf8).write(to: rootChecksum)
+        XCTAssertEqual(try run(verifyScript), 0)
+
+        // 3. Ein beschädigtes Paar in dist/ muss scheitern, selbst wenn im Repo-Root ein gültiges Paar liegt.
+        XCTAssertEqual(try run(#"(cd "$2" && shasum -a 256 "$(basename "$3")" > "$(basename "$4")")"#), 0)
+        try Data("tampered dist payload".utf8).write(to: distDMG)
+        XCTAssertNotEqual(try run(verifyScript), 0)
+
+        // 4. Ein Dateiname mit angehängtem Suffix (Leerzeichen) darf die Namensprüfung nicht täuschen.
+        let decoyDMG = dist.appendingPathComponent(name + " alt")
+        try Data("decoy payload".utf8).write(to: decoyDMG)
+        XCTAssertEqual(
+            try run(#"(cd "$(dirname "$3")" && shasum -a 256 "$(basename "$3") alt" > "$(basename "$4")")"#),
+            0)
+        XCTAssertEqual(try run(verifyScript), 65)
+    }
+
     func testAppcastUsesTheRequestedTagAndResolvesPackagesBeforeSecretInjection() throws {
         let workflow = try String(contentsOf: workflowURL, encoding: .utf8)
         let checkout = try XCTUnwrap(workflow.range(of: "- name: Check out source"))

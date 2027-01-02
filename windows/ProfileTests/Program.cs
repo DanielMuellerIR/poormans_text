@@ -4,6 +4,13 @@ using System.Text;
 using System.Text.Json;
 using PoorMansText;
 
+if (args is ["--pause-only"])
+{
+    CheckBatchPausePipe();
+    Console.WriteLine("Stapelsteuerung mit einzelnen Bytes und getrenntem Kanal geprüft.");
+    return;
+}
+
 bool settingsOnly = args is ["--settings-only"] && OperatingSystem.IsWindows();
 if (!settingsOnly && (args.Length != 1 || !File.Exists(args[0])))
     throw new ArgumentException("Pfad zur gebauten CLI angeben.");
@@ -37,6 +44,7 @@ try
     Compare("Büro", modified, defaults);
     CheckInputKinds();
     CheckJobErrors();
+    CheckBatchPausePipe();
     if (OperatingSystem.IsWindows()) CheckParallelSettings();
     CheckConversionOverrides();
     Console.WriteLine("Profiländerungen, Profil-Rundläufe, Eingabearten und Optionen bei der Konvertierung geprüft.");
@@ -61,6 +69,28 @@ void Compare(string name, ConversionPreferences saved, ConversionPreferences cur
     var snapshot = updated.AcceptSavedProfile(options);
     if (restored != expected || !restored.HasSameProfileOptions(updated) || !snapshot.HasSameProfileOptions(updated))
         throw new InvalidDataException($"Beim Laden von {name} haben sich Optionen geändert. Ergebnis {restored}");
+}
+
+static void CheckBatchPausePipe()
+{
+    using var stream = new MemoryStream();
+    var pause = new CliBatchPause();
+    if (!pause.Request(true))
+        throw new InvalidDataException("A pause requested before process startup was rejected.");
+    pause.Attach(stream);
+    if (!pause.Request(true) || !pause.Request(false) || !stream.ToArray().AsSpan().SequenceEqual("PR"u8))
+        throw new InvalidDataException("The pipe did not receive exactly one pause byte and one resume byte.");
+    pause.Detach();
+    if (pause.Request(true) || !stream.ToArray().AsSpan().SequenceEqual("PR"u8))
+        throw new InvalidDataException("A completed conversion still accepted commands.");
+
+    using var unused = new MemoryStream();
+    var cancelled = new CliBatchPause();
+    cancelled.Request(true);
+    cancelled.Detach();
+    cancelled.Attach(unused);
+    if (cancelled.Request(false) || unused.Length != 0)
+        throw new InvalidDataException("A cancelled conversion attached a writable pipe.");
 }
 
 void CheckInputKinds()
@@ -188,9 +218,9 @@ void CheckParallelSettings()
     first.Save();
 
     DateTimeOffset now = DateTimeOffset.UtcNow;
-    if (second.ReserveUpdateCheck(automatic: true, now) || second.AutomaticUpdates)
+    if (second.ReserveUpdateCheck(automatic: true, () => now) || second.AutomaticUpdates)
         throw new InvalidDataException("Der abgeschaltete Startcheck wurde dennoch reserviert.");
-    if (!second.ReserveUpdateCheck(automatic: false, now))
+    if (!second.ReserveUpdateCheck(automatic: false, () => now))
         throw new InvalidDataException("Die manuelle Updatesuche wurde abgelehnt.");
     stale.Appearance = "dark";
     stale.Save();
@@ -202,11 +232,27 @@ void CheckParallelSettings()
 
     saved.AutomaticUpdates = true;
     saved.Save();
-    var another = Preferences.Load();
+    var earlierStart = Preferences.Load();
+    var laterStart = Preferences.Load();
     DateTimeOffset next = now.AddDays(2);
-    if (!saved.ReserveUpdateCheck(automatic: true, next) || another.ReserveUpdateCheck(automatic: true, next) ||
-        another.LastUpdateCheckUtc != next)
-        throw new InvalidDataException("Zwei Instanzen haben denselben automatischen Check reserviert.");
+    string settingsLock = Path.Combine(Preferences.SettingsDirectory, "settings.lock");
+    DateTimeOffset ReadClockUnderLock(DateTimeOffset value)
+    {
+        try
+        {
+            using var unexpected = File.Open(settingsLock, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException error) when ((error.HResult & 0xffff) == 32)
+        {
+            return value;
+        }
+        throw new InvalidDataException("Der Zeitpunkt wurde vor der Reservierung gelesen.");
+    }
+    if (!laterStart.ReserveUpdateCheck(automatic: true, () => ReadClockUnderLock(next)) ||
+        earlierStart.ReserveUpdateCheck(automatic: true, () => ReadClockUnderLock(next.AddSeconds(1))) ||
+        earlierStart.LastUpdateCheckUtc != next)
+        throw new InvalidDataException("Der frühere Fensterstart hat den später reservierten Zeitpunkt überschrieben.");
+    var another = earlierStart;
 
     saved.Conversion.OcrLanguages = "de";
     saved.Save();
@@ -215,4 +261,64 @@ void CheckParallelSettings()
     var merged = Preferences.Load();
     if (merged.Conversion.OcrLanguages != "de" || !merged.Conversion.Dehyphenate)
         throw new InvalidDataException("Unabhängige Konvertierungsoptionen wurden überschrieben.");
+
+    foreach (bool profileFirst in new[] { false, true })
+    {
+        var baseline = Preferences.Load();
+        baseline.ProfileName = null;
+        baseline.ProfileRevision = null;
+        baseline.ProfileHasDestination = false;
+        baseline.Conversion.Destination = "Old";
+        baseline.Save();
+
+        var folder = Preferences.Load();
+        var profile = Preferences.Load();
+        folder.Conversion.Destination = "New";
+        profile.ProfileName = "Portable";
+        profile.ProfileRevision = "portable";
+        profile.ProfileHasDestination = false;
+        profile.Conversion.Spreadsheet = "tsv";
+        if (profileFirst) { profile.Save(); folder.Save(); }
+        else { folder.Save(); profile.Save(); }
+        var portable = Preferences.Load();
+        if (portable.ProfileName != "Portable" || portable.Conversion.Destination != "New" ||
+            portable.Conversion.Spreadsheet != "tsv")
+            throw new InvalidDataException("Die portable Profilwahl hat den unabhängigen Zielordner verloren.");
+
+        folder = Preferences.Load();
+        profile = Preferences.Load();
+        folder.Conversion.Destination = "Return";
+        profile.ProfileName = "Bound";
+        profile.ProfileRevision = "bound";
+        profile.ProfileHasDestination = true;
+        profile.PreviousDestination = profile.Conversion.Destination;
+        profile.Conversion.Destination = null;
+        if (profileFirst) { profile.Save(); folder.Save(); }
+        else { folder.Save(); profile.Save(); }
+        var bound = Preferences.Load();
+        if (bound.ProfileName != "Bound" || bound.Conversion.Destination != null ||
+            bound.PreviousDestination != "Return")
+            throw new InvalidDataException("Der Rücksprungordner und das gebundene Ziel wurden vermischt.");
+    }
+
+    string settings = Path.Combine(Preferences.SettingsDirectory, "settings.json");
+    File.WriteAllText(settings, "{\"Conversion\":null}");
+    var recovered = Preferences.Load();
+    if (recovered.Conversion.Spreadsheet != "table")
+        throw new InvalidDataException("Die leeren Konvertierungseinstellungen wurden nicht ersetzt.");
+    File.WriteAllText(settings, "{\"Conversion\":null}");
+    recovered.Conversion.PdfOcr = "off";
+    recovered.Save();
+    if (Preferences.Load().Conversion.PdfOcr != "off")
+        throw new InvalidDataException("Die App konnte eine nachträglich leere Konfiguration nicht speichern.");
+
+    using var locked = File.Open(settingsLock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    if (!recovered.ReserveUpdateCheck(automatic: false, () => DateTimeOffset.UtcNow))
+        throw new InvalidDataException("Die manuelle Suche ist bei gesperrten Einstellungen ausgefallen.");
+    try
+    {
+        recovered.ReserveUpdateCheck(automatic: true);
+        throw new InvalidDataException("Die automatische Suche übersprang die Reservierung.");
+    }
+    catch (IOException error) when ((error.HResult & 0xffff) == 32) { }
 }

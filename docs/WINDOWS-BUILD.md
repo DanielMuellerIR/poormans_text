@@ -68,6 +68,7 @@ Auf dem Mac mit dem zugehörigen Schlüssel im lokalen Schlüsselbund ausführen
 
 ```sh
 swift scripts/sign_windows_update.swift "$VERSION" "$WINDOWS_RELEASE_DIRECTORY"
+dotnet run --project windows/PreviewTests
 dotnet run --project windows/UpdateTests -- "$WINDOWS_RELEASE_DIRECTORY" "$VERSION"
 ```
 
@@ -128,6 +129,19 @@ dotnet run --project windows/ClipboardTests/ClipboardTests.csproj -- $flatRtfd
 .\windows\Setup\Test-Setup.ps1 -Setup $olderInstaller -Upgrade $newerInstaller -PortableZip $newerZip
 ```
 
+Für die Arbeitsfläche und die abschnittsweise Vorschau gibt es zwei
+separate Aufrufe. Verwende die zusammen mit der aktuellen App gebaute CLI.
+Der erste Lauf prüft das Zurücksetzen einzelner Profilwerte sowie das
+Überspringen und Umbenennen belegter Ziele. Er pausiert außerdem einen
+laufenden Stapel vor dem zweiten Dokument und setzt ihn fort. Der zweite sucht in einer neu
+erzeugten langen Tabelle bis zum letzten Textabschnitt. Die separaten
+`PreviewTests` prüfen zusätzlich UTF-8-Grenzen, Dateiwechsel und Suchumläufe.
+
+```powershell
+.\scripts\windows_checks\Test-Desktop.ps1 -AppExe "$bin\PoorMansText.exe" -TestRoot $testRoot -WorkspaceOnly -RequireBatchPlan -RequireProfileCompare -RequireRunningPause
+.\scripts\windows_checks\Test-Desktop.ps1 -AppExe "$bin\PoorMansText.exe" -TestRoot $testRoot -LargePreviewOnly
+```
+
 Das portable Paket und das Setup teilen die bytegleichen .NET-Laufzeitdateien
 von Oberfläche und Medienhelfer. Wenn beim Zusammenführen derselbe Pfad
 unterschiedliche Dateien enthält, bricht der Paketbau ab. `pmt-media.exe`
@@ -135,6 +149,14 @@ liegt im Programmordner. Die CLI kopiert für den abgeschotteten
 Medienprozess genau die Dateien aus der Liste
 `pmt-media.runtime-files.json`. PDFium und seine nativen DLLs bleiben mit
 Tesseract und qpdf unter `Media`.
+
+Eine Messung der ARM64-Publish-Verzeichnisse für 0.41.36 ergab 398 Dateien
+im Medienhelfer. Davon stimmten 394 Dateien mit insgesamt 158.185.152 Byte
+(150,9 MiB) bytegenau mit Dateien der App überein. Das gemeinsame Paket legt
+diese Dateien nur einmal ab. Diese Zahl bezieht sich auf entpackte Dateien vor
+der Zusammenführung. Sie ist keine Ersparnis gegenüber einer bereits gemeinsam
+gepackten Vorversion. Die Werkzeugübersicht zeigt die Größen der lokal
+vorliegenden Komponenten.
 
 `UpdateTests` prüft unter Windows auch den Abbruch eines Downloadprozesses,
 den Schutz aktiver und ausgetauschter Dateien und den Versionsvergleich bei

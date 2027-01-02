@@ -40,6 +40,7 @@ struct PoorMansTextDesktopApp: App {
                 }
         }
         .defaultSize(width: 620, height: 480)
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             // Der Updater-Eintrag gehört unter „Über Poor Man's Text" ins
             // App-Menü. Er bleibt ausgegraut, solange Sparkle selbst sucht
@@ -52,12 +53,16 @@ struct PoorMansTextDesktopApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 Button("Open Documents…") {
-                    model.chooseDocument()
+                    if model.isConverting || !model.pendingJobs.isEmpty {
+                        model.chooseQueuedFiles()
+                    } else {
+                        model.chooseDocument()
+                    }
                 }
                 .keyboardShortcut("o")
                 // Dieselbe Sperre wie Drop-Zone und Knopf: Während der
                 // Pandoc-Installation war ⌘O aktiv, aber wirkungslos.
-                .disabled(!model.acceptsNewDocuments)
+                .disabled(!model.acceptsNewDocuments && !model.acceptsQueuedFiles)
                 Divider()
                 Button("Extract Receipt Data…") { chooseReceiptPDF(openWindow: openWindow) }
                 Button("Apply Mask…") { openWindow(id: "receipt-batch") }

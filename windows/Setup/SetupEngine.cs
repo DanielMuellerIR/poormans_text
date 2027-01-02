@@ -543,6 +543,11 @@ internal static class Engine
                     if (changed) Remove(name, Removal.Changed);
                 }
             }
+            catch (SafePaths.ReadOnlyExecutableException error)
+            {
+                warnings.Add(error.Message);
+                return true;
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 return true;
@@ -618,8 +623,8 @@ internal static class Engine
         }
 
         if (state.Retired.Count != 0 || state.RetiredManagers.Count != 0)
-            warnings.Add(T("Some program files are in use. Close the app and run setup again to remove them.",
-                "Einige Programmdateien werden verwendet. Schließen Sie die App und starten Sie das Setup erneut, um sie zu entfernen."));
+            warnings.Add(T("Some program files remain. Close the app, resolve any issues listed above and run setup again.",
+                "Einige Programmdateien sind noch vorhanden. Schließen Sie die App, beheben Sie die oben genannten Probleme und starten Sie das Setup erneut."));
         Save(state);
     }
 

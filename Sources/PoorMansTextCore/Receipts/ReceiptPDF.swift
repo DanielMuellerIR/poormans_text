@@ -79,6 +79,7 @@ public enum ReceiptPDF {
     public static func read(_ pdf: PDFDocument) throws -> ReceiptDocument {
         try validate(pdf)
         var pages: [ReceiptPage] = []
+        var pageBounds: [CGRect] = []
         var remainingCharacters = maximumDocumentCharacters
         for index in 0..<pdf.pageCount {
             try ConversionExecution.check()
@@ -99,8 +100,9 @@ public enum ReceiptPDF {
             // PDFKit liefert PDF-Benutzereinheiten auch bei gesetztem UserUnit.
             let pointsPerMillimeter = 72 / (25.4 * unit)
             guard pointsPerMillimeter.isFinite, pointsPerMillimeter > 0,
-                scaled(crop, by: pointsPerMillimeter) != nil
+                let bounds = scaled(crop, by: pointsPerMillimeter)
             else { throw geometryError }
+            pageBounds.append(bounds)
 
             let characterCount = page.numberOfCharacters
             guard (0...min(maximumPageCharacters, remainingCharacters)).contains(characterCount) else {
@@ -112,12 +114,18 @@ public enum ReceiptPDF {
             let words = try words(
                 in: text, on: page, crop: crop, media: media, pointsPerMillimeter: pointsPerMillimeter,
                 geometryError: geometryError)
-            pages.append(ReceiptPage(pointsPerMillimeter: pointsPerMillimeter, words: words))
+            let rotation = (page.rotation % 360 + 360) % 360
+            pages.append(
+                ReceiptPage(pointsPerMillimeter: pointsPerMillimeter, words: words, displayRotation: rotation))
         }
-        guard pages.contains(where: { !$0.words.isEmpty }) else {
-            throw ReceiptPDFError("The PDF contains no usable embedded text. Scanned pages require OCR.")
+        let completed = try ReceiptOCR.complete(pages) { index in
+            guard let page = pdf.page(at: index) else {
+                throw ReceiptPDFError("The selected PDF page could not be read.")
+            }
+            let rotation = (page.rotation % 360 + 360) % 360
+            return (try ReceiptOCR.recognize(page, bounds: pageBounds[index], rotation: rotation), rotation)
         }
-        return ReceiptDocument(pages: pages)
+        return ReceiptDocument(pages: completed)
     }
 
     private static func validate(_ pdf: PDFDocument) throws {
@@ -136,6 +144,7 @@ public enum ReceiptPDF {
         var words: [ReceiptWord] = []
         var word = String()
         var wordBounds = CGRect.null
+        var followsRotation = false
         var previousGlyph = CGRect.null
         var line = 0
         var offset = 0
@@ -144,8 +153,10 @@ public enum ReceiptPDF {
             guard !word.isEmpty else { return }
             // PDFKit kann an einer engeren CropBox bereits ganze Zeichen aus
             // dem Quellwort entfernt haben. Direkt am Rand ist es nicht sicher.
-            let horizontalMargin = max(12, wordBounds.height * 1.5)
-            let verticalMargin = wordBounds.height * 0.75
+            let verticalText = followsRotation && page.rotation % 180 != 0
+            let height = verticalText ? wordBounds.width : wordBounds.height
+            let horizontalMargin = verticalText ? height * 0.75 : max(12, height * 1.5)
+            let verticalMargin = verticalText ? max(12, height * 1.5) : height * 0.75
             guard !(crop.minX > media.minX && wordBounds.minX - crop.minX < horizontalMargin),
                 !(crop.maxX < media.maxX && crop.maxX - wordBounds.maxX < horizontalMargin),
                 !(crop.minY > media.minY && wordBounds.minY - crop.minY < verticalMargin),
@@ -155,7 +166,9 @@ public enum ReceiptPDF {
                     "The PDF crop boundary is too close to embedded text for reliable extraction.")
             }
             guard let bounds = scaled(wordBounds, by: pointsPerMillimeter) else { throw geometryError }
-            words.append(ReceiptWord(text: word, rectangle: ReceiptRectangle(bounds), line: line))
+            words.append(ReceiptWord(text: word, rectangle: ReceiptRectangle(bounds), line: line,
+                                     origin: .embeddedText, isUncertain: false, followsRotation: followsRotation))
+            followsRotation = false
             word = ""
             wordBounds = .null
         }
@@ -218,12 +231,23 @@ public enum ReceiptPDF {
                 throw ReceiptPDFError("The PDF crop boundary cuts through embedded text.")
             }
             if !previousGlyph.isNull {
-                let gap = max(bounds.minX - previousGlyph.maxX, previousGlyph.minX - bounds.maxX)
-                let height = max(bounds.height, previousGlyph.height)
-                if gap > max(12, height * 1.5) || abs(bounds.midY - previousGlyph.midY) > height * 0.75 {
+                // Senkrecht gesetzte Textobjekte können durch /Rotate aufrecht
+                // erscheinen. Benachbarte Glyphen laufen dann entlang der PDF-Y-Achse.
+                let deltaX = abs(bounds.midX - previousGlyph.midX)
+                let deltaY = abs(bounds.midY - previousGlyph.midY)
+                let vertical = page.rotation % 180 != 0 && deltaY > deltaX
+                    && deltaX <= min(bounds.width, previousGlyph.width) * 0.5
+                let gap = vertical
+                    ? max(bounds.minY - previousGlyph.maxY, previousGlyph.minY - bounds.maxY)
+                    : max(bounds.minX - previousGlyph.maxX, previousGlyph.minX - bounds.maxX)
+                let height = vertical
+                    ? max(bounds.width, previousGlyph.width) : max(bounds.height, previousGlyph.height)
+                if gap > max(12, height * 1.5) || (vertical ? deltaX : deltaY) > height * 0.75 {
                     try finishWord()
                     line += 1
                 }
+                let reversed = abs(page.rotation % 360) == 180 && bounds.midX < previousGlyph.midX && deltaX > deltaY
+                if !word.isEmpty && (vertical || reversed) { followsRotation = true }
             }
             word.append(contentsOf: value)
             wordBounds = wordBounds.union(bounds)

@@ -5,6 +5,27 @@ import Foundation
 struct TextRecognition: Sendable {
     let text: String
     let lines: [RecognizedTextLine]
+    let words: [RecognizedTextWord]
+
+    init(text: String, lines: [RecognizedTextLine], words: [RecognizedTextWord] = []) {
+        self.text = text
+        self.lines = lines
+        self.words = words
+    }
+}
+
+struct RecognizedTextWord: Sendable {
+    let text: String
+    let bounds: CGRect
+    let line: Int
+    let isUncertain: Bool
+
+    init(text: String, bounds: CGRect, line: Int, isUncertain: Bool = false) {
+        self.text = text
+        self.bounds = bounds
+        self.line = line
+        self.isUncertain = isUncertain
+    }
 }
 
 struct RecognizedTextLine: Sendable {

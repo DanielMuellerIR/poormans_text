@@ -19,16 +19,11 @@ enum ConversionPostprocessor {
         markdownRelativePath: String,
         assetRelativePaths: [String],
         fileManager: FileManager,
-        recording: ConversionRecording? = nil
+        recording: ConversionRecording? = nil,
+        reuseAssetlessMarkdown: Bool = false
     ) throws -> (markdown: String, assets: [String]) {
         let oldMarkdownURL = stagedOutput.appendingPathComponent(markdownRelativePath)
-        var markdown: String
-        do {
-            markdown = try String(contentsOf: oldMarkdownURL, encoding: .utf8)
-        } catch {
-            throw ConversionError.fileSystemFailure(error.localizedDescription)
-        }
-
+        let newMarkdownURL = stagedOutput.appendingPathComponent("text.md")
         var newAssets = [String]()
         var mapping = [String: String]()
         let assetsDirectory = stagedOutput.appendingPathComponent("assets", isDirectory: true)
@@ -48,11 +43,6 @@ enum ConversionPostprocessor {
                 mapping[asset] = newPath
                 newAssets.append(newPath)
             }
-            var edits: [ConversionTextEdit] = []
-            markdown = try MarkdownLinkTargetRewriter.replacing(
-                in: markdown, mapping: mapping, checking: ConversionExecution.check,
-                observing: recording == nil ? nil : { edits.append($0) })
-            recording?.apply(edits)
             // Nach dem Verschieben der Assets keine leeren Adapterordner im Bundle lassen.
             for directoryName in ["images", "attachments"] {
                 let directory = stagedOutput.appendingPathComponent(directoryName, isDirectory: true)
@@ -63,11 +53,32 @@ enum ConversionPostprocessor {
                 }
             }
 
-            try fileManager.removeItem(at: oldMarkdownURL)
-            try Data(markdown.utf8).write(
-                to: stagedOutput.appendingPathComponent("text.md"),
-                options: .atomic
-            )
+            if mapping.isEmpty, reuseAssetlessMarkdown {
+                // Ohne Assets ändert sich nur der Dateiname. Auch große
+                // gestreamte Tabellen bleiben dabei auf dem Datenträger.
+                let oldName = oldMarkdownURL.lastPathComponent
+                let newName = newMarkdownURL.lastPathComponent
+                if oldName != newName {
+                    if oldName.caseInsensitiveCompare(newName) == .orderedSame {
+                        // Ein reiner Wechsel der Großschreibung braucht auf
+                        // einem case-insensitiven Volume einen Zwischennamen.
+                        let intermediateURL = stagedOutput.appendingPathComponent(UUID().uuidString)
+                        try fileManager.moveItem(at: oldMarkdownURL, to: intermediateURL)
+                        try fileManager.moveItem(at: intermediateURL, to: newMarkdownURL)
+                    } else {
+                        try fileManager.moveItem(at: oldMarkdownURL, to: newMarkdownURL)
+                    }
+                }
+            } else {
+                let markdown = try String(contentsOf: oldMarkdownURL, encoding: .utf8)
+                var edits: [ConversionTextEdit] = []
+                let rewritten = try MarkdownLinkTargetRewriter.replacing(
+                    in: markdown, mapping: mapping, checking: ConversionExecution.check,
+                    observing: recording == nil ? nil : { edits.append($0) })
+                recording?.apply(edits)
+                try fileManager.removeItem(at: oldMarkdownURL)
+                try Data(rewritten.utf8).write(to: newMarkdownURL, options: .atomic)
+            }
             try writeTextbundleInfo(in: stagedOutput)
         } catch let error as ConversionError {
             throw error

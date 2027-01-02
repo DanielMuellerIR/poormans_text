@@ -47,6 +47,10 @@ let germanUsage = """
           --report            Prüfsummen, Optionen und Quellbezüge in conversion-report.json speichern.
           --stdout            Nur Markdown ausgeben und temporäre Dateien wieder entfernen.
           --progress          Fortschritt auf der Standardfehlerausgabe melden.
+          --literal-text      Eine UTF-8-Datei (.txt, bis 64 MiB) wörtlich übernehmen.
+          --plan --json       Stapel und geplante Ziele ohne Schreibzugriff prüfen.
+          --rename-conflicts  Bei belegten Stapelzielen freie Namen verwenden.
+          --jobs auto         Anzahl nach Dateityp, Größe und Arbeitsspeicher wählen.
           --jobs 1..4         Bis zu vier Dokumente gleichzeitig verarbeiten (Standard 1).
           --timeout SEKUNDEN  Laufzeit jedes externen Werkzeugs begrenzen (positiver Wert).
           --json              Maschinenlesbares Ergebnis ausgeben.
@@ -147,6 +151,8 @@ func diagnosticText(_ message: String, german: Bool = germanCLI) -> String {
 func diagnosticText(_ error: Error, german: Bool) -> String {
     guard german else { return error.localizedDescription }
     switch error {
+    case let argumentError as CLIArgumentError:
+        return argumentError.germanDescription
     case ConversionError.unsupportedInput(let url):
         return "Nicht unterstütztes Eingabeformat: \(url.path)"
     case ConversionError.inputDoesNotExist(let url), InputEnumerationError.inputDoesNotExist(let url):

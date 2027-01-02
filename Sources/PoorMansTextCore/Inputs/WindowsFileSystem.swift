@@ -1,6 +1,7 @@
 #if os(Windows)
 import CPMTWindows
 import Foundation
+import WinSDK
 
 /// Windows-Pfade werden ab dem lokalen Laufwerk komponentenweise geöffnet.
 /// Vorfahren bleiben während eines Zugriffs gehalten. Paketmitglieder und
@@ -450,7 +451,7 @@ enum WindowsFileSystem {
     // Stapelziele können mehrere neue Ebenen benötigen. Jede Ebene relativ
     // zum festgehaltenen Elternverzeichnis anlegen. Ein konkurrierendes mkdir
     // darf nur durch erneutes, sicheres Öffnen akzeptiert werden.
-    static func ensureDirectory(at url: URL, intermediates: Bool) throws {
+    static func ensureDirectory(at url: URL, intermediates: Bool, create: Bool = true) throws {
         let path = try Path(url)
         var directory = try Directory.open(path.drive, components: [], writable: false)
         for (index, name) in path.components.enumerated() {
@@ -460,11 +461,17 @@ enum WindowsFileSystem {
                 guard intermediates || index + 1 == path.components.count else {
                     throw ConversionError.outputParentDoesNotExist(url)
                 }
+                guard create else { return }
                 do {
                     directory = try directory.createPrivateDirectory(named: name)
                 } catch let collision as Failure where collision.isAlreadyExists {
                     directory = try directory.openDirectory(named: name)
                 }
+            } catch let failure as Failure where failure.code == ERROR_DIRECTORY {
+                if index + 1 == path.components.count {
+                    throw ConversionError.outputAlreadyExists(url)
+                }
+                throw ConversionError.outputParentDoesNotExist(url)
             }
         }
         withExtendedLifetime(directory) {}

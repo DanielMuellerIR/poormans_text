@@ -40,6 +40,7 @@ struct State {
     sources: Vec<PathBuf>,
     generation: u64,
     active: Option<JobHandle>,
+    batch_pause: Option<main_window::BatchPause>,
     raster_jobs: Vec<(u64, JobHandle)>,
     cancelled: bool,
     closing: bool,
@@ -48,6 +49,7 @@ struct State {
     clipboard_source: Option<Arc<clipboard::Source>>,
     clipboard_read: Option<clipboard::ReadHandle>,
     profile: profiles::Selection,
+    selection_binding: Option<main_window::selection::Binding>,
     #[cfg(feature = "ui-self-test")]
     test_response: Option<Value>,
     #[cfg(feature = "ui-self-test")]

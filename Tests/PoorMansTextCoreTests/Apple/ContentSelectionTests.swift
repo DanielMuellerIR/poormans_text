@@ -149,6 +149,7 @@ final class ContentSelectionTests: XCTestCase {
             let original = try Data(contentsOf: input)
             guard case .presentation(let overview) = try ContentOverview.read(input, cancellation: .init()) else { return XCTFail("Expected presentation") }
             XCTAssertEqual(overview.slides.map(\.number), [1, 2]); XCTAssertTrue(overview.slides[1].hasNotes)
+            XCTAssertEqual(overview.slides[1].bodyPreview, ["BodyMarker"])
             for include in [true, false] {
                 let app = model(), destination = root.appendingPathComponent(format + String(include))
                 try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
@@ -170,6 +171,43 @@ final class ContentSelectionTests: XCTestCase {
         }
     }
 
+    @MainActor func testPDFThumbnailsUseVerifiedPagesAndStaySmall() async throws {
+        let pdf = try PDFSelectionFixture.create(in: root, texts: ["FirstMarker", "SecondMarker"])
+        let overview = try DocumentConverter().inspectPDFContents(pdf)
+        let thumbnails = ContentSelectionThumbnails(input: pdf, identity: overview.sourceIdentity)
+        let first = await thumbnails.image(for: 1), second = await thumbnails.image(for: 2)
+        let firstPNG = try XCTUnwrap(first), secondPNG = try XCTUnwrap(second)
+        XCTAssertNotEqual(firstPNG, secondPNG)
+        XCTAssertEqual(Array(firstPNG.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+        let representation = try XCTUnwrap(NSBitmapImageRep(data: firstPNG))
+        XCTAssertLessThanOrEqual(max(representation.pixelsWide, representation.pixelsHigh), 256)
+        let cached = await thumbnails.image(for: 1)
+        XCTAssertEqual(cached, firstPNG)
+        await thumbnails.stop()
+        let stopped = await thumbnails.image(for: 2)
+        XCTAssertNil(stopped)
+
+        try Data("Different PDF".utf8).write(to: pdf, options: .atomic)
+        let stale = ContentSelectionThumbnails(input: pdf, identity: overview.sourceIdentity)
+        let image = await stale.image(for: 1)
+        XCTAssertNil(image)
+        await stale.stop()
+    }
+
+    func testParityInversionAndUnavailableChapterValidationUseSourceNumbers() throws {
+        let pdf = try PDFSelectionFixture.create(in: root, texts: ["One", "Two", "Three", "Four", "Five"])
+        let choices = ContentSelectionChoices(.pdf(try DocumentConverter().inspectPDFContents(pdf)))
+        let odd = try choices.parity(even: false), even = try choices.parity(even: true)
+        XCTAssertEqual(try choices.expression(for: odd), "1,3,5")
+        XCTAssertEqual(try choices.expression(for: even), "2,4")
+        let current = try choices.parse("2,2,4-5")
+        XCTAssertEqual(try choices.expression(for: choices.available.subtracting(current.positions)), "1,3")
+        let epub = try EPUBSelectionFixture.create(in: root, variant: "unreadable-alpha")
+        let chapters = ContentSelectionChoices(.epub(try DocumentConverter().inspectEPUBContents(epub)))
+        XCTAssertEqual(try chapters.expression(for: chapters.available), "1,3")
+        XCTAssertThrowsError(try chapters.parse("1-3"))
+    }
+
     @MainActor func testParsingValidatesRangesAndEmptySelections() throws {
         XCTAssertNil(try ContentSelectionParsing.indices(" \n"))
         XCTAssertEqual(try ContentSelectionParsing.ranges("A1:C8, E2").map(\.description), ["A1:C8", "E2"])
@@ -189,18 +227,18 @@ private enum ContentSelectionFixture {
             let xml = """
             <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body><office:presentation>
             <draw:page draw:name="First"><draw:text-box><text:p>FirstMarker</text:p></draw:text-box></draw:page>
-            <draw:page draw:name="Second"><draw:text-box><text:p>SecondMarker</text:p></draw:text-box><presentation:notes><text:p>NotesMarker</text:p></presentation:notes></draw:page>
+            <draw:page draw:name="Second"><draw:text-box><text:p>SecondMarker</text:p><text:p>BodyMarker</text:p></draw:text-box><presentation:notes><text:p>NotesMarker</text:p></presentation:notes></draw:page>
             </office:presentation></office:body></office:document-content>
             """
             entries = [entry("mimetype", "application/vnd.oasis.opendocument.presentation"), entry("content.xml", xml)]
         } else {
             let p = "http://schemas.openxmlformats.org/presentationml/2006/main", a = "http://schemas.openxmlformats.org/drawingml/2006/main", r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", rel = "http://schemas.openxmlformats.org/package/2006/relationships"
-            func slide(_ text: String) -> String { "<p:sld xmlns:p=\"\(p)\" xmlns:a=\"\(a)\"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>\(text)</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>" }
+            func slide(_ text: String, extraParagraph: String = "") -> String { "<p:sld xmlns:p=\"\(p)\" xmlns:a=\"\(a)\"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>\(text)</a:t></a:r></a:p>\(extraParagraph)</p:txBody></p:sp></p:spTree></p:cSld></p:sld>" }
             entries = [
                 entry("[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/></Types>"),
                 entry("ppt/presentation.xml", "<p:presentation xmlns:p=\"\(p)\" xmlns:r=\"\(r)\"><p:sldIdLst><p:sldId id=\"1\" r:id=\"first\"/><p:sldId id=\"2\" r:id=\"second\"/></p:sldIdLst></p:presentation>"),
                 entry("ppt/_rels/presentation.xml.rels", "<Relationships xmlns=\"\(rel)\"><Relationship Id=\"first\" Type=\"\(r)/slide\" Target=\"slides/first.xml\"/><Relationship Id=\"second\" Type=\"\(r)/slide\" Target=\"slides/second.xml\"/></Relationships>"),
-                entry("ppt/slides/first.xml", slide("FirstMarker")), entry("ppt/slides/second.xml", slide("SecondMarker")),
+                entry("ppt/slides/first.xml", slide("FirstMarker")), entry("ppt/slides/second.xml", slide("SecondMarker", extraParagraph: "<a:p><a:r><a:t>BodyMarker</a:t></a:r></a:p>")),
                 entry("ppt/slides/_rels/second.xml.rels", "<Relationships xmlns=\"\(rel)\"><Relationship Id=\"notes\" Type=\"\(r)/notesSlide\" Target=\"../notesSlides/second.xml\"/></Relationships>"),
                 entry("ppt/notesSlides/second.xml", "<p:notes xmlns:p=\"\(p)\" xmlns:a=\"\(a)\"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>NotesMarker</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>")
             ]

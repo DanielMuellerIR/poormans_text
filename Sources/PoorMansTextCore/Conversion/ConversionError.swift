@@ -63,3 +63,29 @@ public enum ConversionError: LocalizedError, Sendable {
         return "\(tool) failed with exit status \(status): \(detail)"
     }
 }
+
+/// Stabile Hilfekategorie für alle Oberflächen. Werkzeugtexte und übersetzte
+/// Fehlermeldungen sind kein verlässliches Protokoll für die Aktionsauswahl.
+public enum ConversionRecovery: String, Codable, Sendable {
+    case destination, source, pandoc, timeout, retry
+
+    public init?(error: Error) {
+        guard let conversion = error as? ConversionError else {
+            if error is InputEnumerationError {
+                self = .source
+                return
+            }
+            return nil
+        }
+        switch conversion {
+        case .outputAlreadyExists, .invalidOutputName, .outputInsideInput, .outputParentDoesNotExist:
+            self = .destination
+        case .invalidInput, .invalidRichText, .unsupportedInput, .inputDoesNotExist, .ambiguousInput,
+            .unsafeImageReference:
+            self = .source
+        case .pandocNotFound: self = .pandoc
+        case .processTimedOut: self = .timeout
+        case .cancelled, .textutilFailed, .fileSystemFailure, .pandocFailed: self = .retry
+        }
+    }
+}

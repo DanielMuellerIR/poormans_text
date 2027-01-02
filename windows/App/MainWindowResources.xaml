@@ -123,29 +123,6 @@
       </Setter.Value>
     </Setter>
   </Style>
-  <Style x:Key="PmtBatchItem" TargetType="ListBoxItem">
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ListBoxItem">
-          <Border x:Name="Face" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
-                  Padding="{TemplateBinding Padding}">
-            <ContentPresenter />
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Face" Property="Background" Value="{DynamicResource PmtSurface}" />
-            </Trigger>
-            <Trigger Property="IsSelected" Value="True">
-              <Setter TargetName="Face" Property="Background" Value="{DynamicResource PmtDropHighlight}" />
-            </Trigger>
-            <Trigger Property="IsKeyboardFocusWithin" Value="True">
-              <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource PmtAccent}" />
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
   <Style x:Key="PmtScrollPage" TargetType="RepeatButton">
     <Setter Property="Focusable" Value="False" />
     <Setter Property="Template">
@@ -232,18 +209,6 @@
               <Setter TargetName="Face" Property="Opacity" Value=".55" />
             </Trigger>
           </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-  <Style x:Key="PmtOutputName" TargetType="TextBox">
-    <Setter Property="Foreground" Value="{DynamicResource PmtText}" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="TextBox">
-          <Border Background="Transparent">
-            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" />
-          </Border>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

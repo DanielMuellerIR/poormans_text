@@ -88,31 +88,6 @@ public sealed partial class MainWindow
         return drawing;
     }
 
-    private static FrameworkElement ResultMark(bool success)
-    {
-        var drawing = new Canvas { Width = 48, Height = 54, HorizontalAlignment = HorizontalAlignment.Center,
-            IsHitTestVisible = false };
-        System.Windows.Shapes.Shape face = success
-            ? new System.Windows.Shapes.Ellipse { Width = 48, Height = 48 }
-            : new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse("M 15,1 L 33,1 L 47,15 L 47,33 L 33,47 L 15,47 L 1,33 L 1,15 Z"),
-            };
-        face.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
-            success ? Appearance.SuccessKey : "PmtFailureMark");
-        Canvas.SetTop(face, 3);
-        drawing.Children.Add(face);
-        var tick = new System.Windows.Shapes.Path
-        {
-            Data = Geometry.Parse(success ? "M 15,28 L 21.3,36 L 32.8,18" : "M 16,19 L 32,35 M 16,35 L 32,19"),
-            StrokeThickness = 4, StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
-        };
-        tick.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, Appearance.IconDetailKey);
-        drawing.Children.Add(tick);
-        return drawing;
-    }
-
     private static void MainActionRow(WrapPanel row, bool large = false)
     {
         foreach (var button in row.Children.OfType<Button>())

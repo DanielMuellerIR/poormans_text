@@ -58,8 +58,8 @@ VERSION="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' \
 
     ```sh
     gh release create "v$VERSION" \
-      "Poor-Mans-Text-$VERSION.dmg" \
-      "Poor-Mans-Text-$VERSION.dmg.sha256" \
+      "dist/Poor-Mans-Text-$VERSION.dmg" \
+      "dist/Poor-Mans-Text-$VERSION.dmg.sha256" \
       "$WINDOWS_RELEASE_DIRECTORY"/* \
       "$LINUX_RELEASE_DIRECTORY"/* \
       --verify-tag \

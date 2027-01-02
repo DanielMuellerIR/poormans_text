@@ -155,16 +155,23 @@ impl Bridge {
         &self.cli
     }
     pub fn start_conversion(&self, arguments: Vec<OsString>) -> Job {
-        self.start(arguments, Operation::Conversion)
+        self.start(arguments, Operation::Conversion, None)
     }
+
+    pub fn start_pausable_conversion(&self, arguments: Vec<OsString>, pause_file: PathBuf) -> Job {
+        self.start(arguments, Operation::Conversion, Some(pause_file))
+    }
+
     pub fn start_operation(&self, arguments: Vec<OsString>) -> Job {
-        self.start(arguments, Operation::Other)
+        self.start(arguments, Operation::Other, None)
     }
+
     pub fn start_receipt_batch(&self, arguments: Vec<OsString>) -> Job {
-        self.start(arguments, Operation::ReceiptBatch)
+        self.start(arguments, Operation::ReceiptBatch, None)
     }
+
     pub fn start_catalog(&self) -> Job {
-        self.start(vec![OsString::from("--formats")], Operation::Catalog)
+        self.start(vec![OsString::from("--formats")], Operation::Catalog, None)
     }
     pub fn catalog(&self) -> Result<Value, BridgeError> {
         let job = self.start_catalog();
@@ -176,12 +183,17 @@ impl Bridge {
                     return Err(BridgeError::new(
                         ErrorKind::Capture,
                         "The CLI worker ended without a result.",
-                    ))
+                    ));
                 }
             }
         }
     }
-    fn start(&self, arguments: Vec<OsString>, operation: Operation) -> Job {
+    fn start(
+        &self,
+        arguments: Vec<OsString>,
+        operation: Operation,
+        pause_file: Option<PathBuf>,
+    ) -> Job {
         let (sender, events) = mpsc::sync_channel(64);
         let state = Arc::new(AtomicBool::new(false));
         let weak = Arc::downgrade(&state);
@@ -190,7 +202,7 @@ impl Bridge {
         if let Err(error) = thread::Builder::new()
             .name("pmt-cli".into())
             .spawn(move || {
-                let result = bridge.run(arguments, operation, weak, &sender);
+                let result = bridge.run(arguments, operation, pause_file, weak, &sender);
                 // Fortschritt darf verworfen werden; das finale Ergebnis wird erst nach Cleanup versendet.
                 let _ = sender.send(Event::Finished(result));
             })
@@ -209,6 +221,7 @@ impl Bridge {
         &self,
         arguments: Vec<OsString>,
         operation: Operation,
+        pause_file: Option<PathBuf>,
         cancel: Weak<AtomicBool>,
         sender: &SyncSender<Event>,
     ) -> Result<Value, BridgeError> {
@@ -268,6 +281,10 @@ impl Bridge {
         let bound_fd = bound_file.as_ref().map(AsRawFd::as_raw_fd);
         let mut command = Command::new("/usr/bin/bwrap");
         command.env("PMT_DISPLAY_LANGUAGE", "system");
+        command.env_remove("PMT_BATCH_PAUSE_FILE");
+        if let Some(pause_file) = pause_file {
+            command.env("PMT_BATCH_PAUSE_FILE", pause_file);
+        }
         command
             .args([
                 "--unshare-pid",
@@ -813,7 +830,7 @@ impl NamespaceOwner {
                     return Err(BridgeError::new(
                         ErrorKind::Spawn,
                         format!("The namespace handshake failed: {e}"),
-                    ))
+                    ));
                 }
             }
             if bytes.len() > 4096 {

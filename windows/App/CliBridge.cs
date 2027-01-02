@@ -22,7 +22,8 @@ internal sealed class CliBridge
     internal static readonly string Executable = Path.Combine(InstallDirectory, "poormans-text.exe");
 
     internal async Task<CliResponse> RunAsync(
-        IEnumerable<string> args, CancellationToken cancellationToken = default, IProgress<string>? progress = null)
+        IEnumerable<string> args, CancellationToken cancellationToken = default, IProgress<string>? progress = null,
+        CliBatchPause? batchPause = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(Executable))
@@ -49,6 +50,7 @@ internal sealed class CliBridge
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("poormans-text.exe could not be started.");
+        batchPause?.Attach(process.StandardInput.BaseStream);
         using var readerCancellation = new CancellationTokenSource();
         var output = ReadOutputAsync(process.StandardOutput, readerCancellation.Token);
         var diagnostics = ReadDiagnosticAsync(process.StandardError, progress, readerCancellation.Token);
@@ -57,6 +59,8 @@ internal sealed class CliBridge
         using var registration = cancellationToken.Register(() => cancellation.TrySetResult());
         if (await Task.WhenAny(completion, cancellation.Task).ConfigureAwait(false) == cancellation.Task)
         {
+            // Nach der Trennung kann die Oberfläche nicht mehr in die Pipe schreiben.
+            batchPause?.Detach();
             // Der CLI beendet zuerst Werkzeuge und räumt seinen temporären Arbeitsbereich auf.
             try { process.StandardInput.Close(); }
             catch (IOException) { }
@@ -83,6 +87,7 @@ internal sealed class CliBridge
             }
         }
         await completion.ConfigureAwait(false);
+        batchPause?.Detach();
         // Fremdwerkzeuge könnten einen geerbten Pipe-Handle länger offen halten.
         readerCancellation.CancelAfter(TimeSpan.FromSeconds(5));
         try
@@ -168,6 +173,66 @@ internal sealed class CliBridge
         if (pendingProgress != null)
             progress?.Report(pendingProgress);
         return diagnostic.ToString().Trim();
+    }
+}
+
+// Ein Steuerkanal gehört immer genau einer laufenden Stapelumwandlung.
+internal sealed class CliBatchPause
+{
+    private readonly object gate = new();
+    private Stream? input;
+    private bool pauseRequested;
+    private bool detached;
+
+    internal void Attach(Stream stream)
+    {
+        lock (gate)
+        {
+            if (detached)
+                return;
+            input = stream;
+            if (pauseRequested)
+                WriteCommand();
+        }
+    }
+
+    internal bool Request(bool pause)
+    {
+        lock (gate)
+        {
+            if (detached)
+                return false;
+            if (pause == pauseRequested)
+                return true;
+            pauseRequested = pause;
+            return input == null || WriteCommand();
+        }
+    }
+
+    internal void Detach()
+    {
+        lock (gate)
+        {
+            input = null;
+            detached = true;
+        }
+    }
+
+    private bool WriteCommand()
+    {
+        try
+        {
+            input!.WriteByte(pauseRequested ? (byte)'P' : (byte)'R');
+            input.Flush();
+            return true;
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException)
+        {
+            // Der Kindprozess kann zwischen Anforderung und Schreibzugriff enden.
+            input = null;
+            detached = true;
+            return false;
+        }
     }
 }
 

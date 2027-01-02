@@ -84,15 +84,15 @@ final class ClipboardImportTests: XCTestCase {
         }
     }
 
-    func testEmptyPlainAndMultipleItemsAreExplained() throws {
+    func testEmptyAndMultipleItemsAreExplainedAndServiceStaysRichTextOnly() throws {
         let pasteboard = board()
         let model = AppModel(defaults: .isolatedForAppTest())
         pasteboard.clearContents()
         model.pasteRichText(from: pasteboard)
         XCTAssertTrue(model.actionMessage?.contains("empty") == true)
         pasteboard.setString("literal plain text", forType: .string)
-        model.pasteRichText(from: pasteboard)
-        XCTAssertTrue(model.actionMessage?.contains("plain text only") == true)
+        XCTAssertNil(RichTextClipboard.Source(pasteboard: pasteboard))
+        XCTAssertThrowsError(try RichTextClipboard.Source.read(from: pasteboard))
         XCTAssertEqual(pasteboard.string(forType: .string), "literal plain text")
         pasteboard.clearContents()
         let items = (0..<2).map { _ in let item = NSPasteboardItem(); item.setString("<p>item</p>", forType: .html); return item }
@@ -101,6 +101,30 @@ final class ClipboardImportTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("several items"))
         }
         XCTAssertTrue(model.acceptsNewDocuments)
+    }
+
+    func testExplicitPlainPasteIsLiteralWithoutPandocAndSavesTheSnapshot() async throws {
+        let root = try workspace()
+        let board = board()
+        let text = "# Titel\n[Link](https://example.invalid)\n<img src='file:///missing'>\n\u{60}\u{60}\u{60}\n🇩🇪"
+        board.setString(text, forType: .string)
+        let model = AppModel(defaults: .isolatedForAppTest())
+        model.settings.values.profilePandocExecutable = root.appendingPathComponent("missing-pandoc")
+        model.pasteRichText(from: board)
+        try await finish(model)
+        let draft = try XCTUnwrap(model.clipboardDraft)
+        XCTAssertEqual(draft.source.kind, .plainText)
+        let fence = String(repeating: "\u{60}", count: 4)
+        let expected = "\(fence)\n\(text)\n\(fence)\n"
+        XCTAssertEqual(try String(contentsOf: draft.result.markdownFile, encoding: .utf8), expected)
+        XCTAssertEqual(board.string(forType: .string), text)
+        board.clearContents()
+        board.setString("Changed", forType: .string)
+        model.saveClipboardResult(to: root.appendingPathComponent("Saved"))
+        try await finish(model)
+        let saved = try XCTUnwrap(model.selectedResult)
+        XCTAssertEqual(try String(contentsOf: saved.markdownFile, encoding: .utf8), expected)
+        XCTAssertTrue(saved.assets.isEmpty)
     }
 
     func testBrokenPreferredFormatDoesNotSilentlyFallBack() async throws {
@@ -197,7 +221,7 @@ final class ClipboardImportTests: XCTestCase {
         model.pasteRichText(from: pasteboard)
         try await finish(model)
         let temporary = try XCTUnwrap(model.selectedResult).outputDirectory
-        model.copyMarkdown(to: output)
+        await model.copyMarkdown(to: output)
         guard case .copiedToClipboard(let actual) = model.state else { return XCTFail("Not copied") }
         let expected = try RichTextClipboard.convert(.read(from: pasteboard), options: model.conversionOptions)
         XCTAssertEqual(actual, expected)

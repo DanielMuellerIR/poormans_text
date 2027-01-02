@@ -11,13 +11,13 @@ final class ShortcutConversionTests: XCTestCase {
     private var root: URL!
     private var destination: URL!
 
-    override func setUpWithError() throws {
+    @MainActor override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("ShortcutTests-\(UUID())")
         destination = root.appendingPathComponent("output")
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws {
+    @MainActor override func tearDown() async throws {
         try FileManager.default.removeItem(at: root)
     }
 
@@ -25,7 +25,7 @@ final class ShortcutConversionTests: XCTestCase {
         let source = root.appendingPathComponent("source.csv")
         let bytes = Data("name,value\nAlpha,42\nBeta,17\n".utf8)
         try bytes.write(to: source)
-        var intent = configured(document: IntentFile(fileURL: source))
+        let intent = configured(document: IntentFile(fileURL: source))
         intent.spreadsheetFormat = .tsv
         let result = try await intent.perform()
         let output = try resultFolder(result.value)
@@ -37,7 +37,7 @@ final class ShortcutConversionTests: XCTestCase {
     }
 
     func testMemoryInputCreatesACompleteTextbundle() async throws {
-        var intent = configured(document: IntentFile(data: Data("name,value\nAlpha,42\n".utf8), filename: "memory.csv", type: .commaSeparatedText))
+        let intent = configured(document: IntentFile(data: Data("name,value\nAlpha,42\n".utf8), filename: "memory.csv", type: .commaSeparatedText))
         intent.textbundle = true
         let result = try await intent.perform()
         let output = try resultFolder(result.value)
@@ -53,7 +53,7 @@ final class ShortcutConversionTests: XCTestCase {
         }
         let fixture = try FixtureFactory.createRichRTFD(in: root)
         let sourceBefore = try Data(contentsOf: fixture.packageURL.appendingPathComponent("TXT.rtf"))
-        var intent = configured(document: IntentFile(fileURL: fixture.packageURL))
+        let intent = configured(document: IntentFile(fileURL: fixture.packageURL))
         intent.textbundle = true
         let result = try await intent.perform()
         let output = try resultFolder(result.value)
@@ -85,7 +85,7 @@ final class ShortcutConversionTests: XCTestCase {
     }
 
     func testInvalidTimeoutAndDestinationAreReported() async throws {
-        var intent = configured(document: IntentFile(data: Data("name\nAlpha\n".utf8), filename: "source.csv"))
+        let intent = configured(document: IntentFile(data: Data("name\nAlpha\n".utf8), filename: "source.csv"))
         intent.toolTimeout = .nan
         do { _ = try await intent.perform(); XCTFail("Expected timeout validation") }
         catch { XCTAssertTrue(error.localizedDescription.contains("positive"), error.localizedDescription) }
@@ -154,7 +154,7 @@ final class ShortcutConversionTests: XCTestCase {
         for mode in [ShortcutDOCXChangeMode.reject, .mark] {
             let folder = destination.appendingPathComponent(mode.rawValue)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-            var intent = configured(document: IntentFile(fileURL: source))
+            let intent = configured(document: IntentFile(fileURL: source))
             intent.destinationFolder = IntentFile(fileURL: folder, type: .folder)
             intent.docxChangeMode = mode
             let result = try await intent.perform()
@@ -169,7 +169,7 @@ final class ShortcutConversionTests: XCTestCase {
     }
 
     private func configured(document: IntentFile) -> ConvertDocumentIntent {
-        var intent = ConvertDocumentIntent()
+        let intent = ConvertDocumentIntent()
         intent.document = document
         intent.destinationFolder = IntentFile(fileURL: destination, type: .folder)
         return intent
@@ -177,7 +177,7 @@ final class ShortcutConversionTests: XCTestCase {
 
     func testPDFAnnotationsReachIntentWithSelectedPagesAndTextbundle() async throws {
         let source = try PDFAnnotationFixture.make(in: root), before = try Data(contentsOf: source)
-        var intent = configured(document: IntentFile(fileURL: source))
+        let intent = configured(document: IntentFile(fileURL: source))
         intent.pdfPages = "1"; intent.textbundle = true; intent.pdfOCR = .disabled
         let result = try await intent.perform()
         let output = try resultFolder(result.value)

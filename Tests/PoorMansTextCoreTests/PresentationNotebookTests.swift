@@ -96,7 +96,7 @@ final class PresentationNotebookTests: XCTestCase {
 
     func testODPSelectedNotesRetainTextTableAndImageAndCanBeExcluded() throws {
         let body = """
-        <text:p>ODPBODY1</text:p><presentation:notes xmlns:presentation="\(PresentationImport.presentationODF)">
+        <text:p>ODPBODY1</text:p><text:h>ODPHEADING</text:h><presentation:notes xmlns:presentation="\(PresentationImport.presentationODF)">
         <text:p>ODPNOTES</text:p><table:table><table:table-row><table:table-cell><text:p>NOTETABLE</text:p></table:table-cell></table:table-row></table:table>
         <draw:frame><draw:image xlink:href="Pictures/note.png"/></draw:frame></presentation:notes>
         """
@@ -105,11 +105,14 @@ final class PresentationNotebookTests: XCTestCase {
         let original = try ZIPFixtureBuilder.archive(entries: [entry("mimetype", "application/vnd.oasis.opendocument.presentation"), entry("content.xml", xml), .init(name: "Pictures/note.png", content: png)])
         try original.write(to: source)
         let summary = try DocumentConverter().inspectPresentationContents(source)
-        XCTAssertEqual(summary.slides.map(\.title), ["ODPBODY1", "ODPBODY2"]); XCTAssertEqual(summary.slides.map(\.hasNotes), [true, false])
+        XCTAssertEqual(summary.slides.map(\.title), ["ODPBODY1", "ODPBODY2"])
+        XCTAssertEqual(summary.slides.map(\.hasNotes), [true, false])
+        XCTAssertEqual(summary.slides.map(\.bodyPreview), [["ODPHEADING"], []])
         for include in [false, true] {
             let result = try DocumentConverter().convert(.init(inputURL: source, destination: .directory(root.appendingPathComponent(UUID().uuidString)), options: .init(presentationSelection: .init(slides: IndexSelection("1"), includeNotes: include), conversionReport: true)))
             let text = try String(contentsOf: result.markdownFile, encoding: .utf8)
             XCTAssertTrue(text.contains("ODPBODY1")); XCTAssertFalse(text.contains("ODPBODY2"))
+            XCTAssertTrue(text.contains("ODPHEADING"))
             XCTAssertEqual(text.contains("ODPNOTES"), include); XCTAssertEqual(text.contains("NOTETABLE"), include)
             XCTAssertEqual(result.assets.count, include ? 1 : 0)
             if include { XCTAssertEqual(try Data(contentsOf: result.assets[0]), try png) }

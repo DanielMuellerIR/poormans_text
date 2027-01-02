@@ -15,6 +15,15 @@ public struct EPUBNavigationEntry: Codable, Hashable, Sendable {
     public let chapter: Int
     public let title: String
     public let fragment: String?
+    /// Nullbasierte Ebene im EPUB-Inhaltsverzeichnis. Ältere JSON-Berichte kennen sie nicht.
+    public let depth: Int?
+
+    init(chapter: Int, title: String, fragment: String?, depth: Int? = nil) {
+        self.chapter = chapter
+        self.title = title
+        self.fragment = fragment
+        self.depth = depth
+    }
 }
 
 public struct EPUBContentSummary: Codable, Sendable {
@@ -201,6 +210,23 @@ final class EPUBSelectionPackage {
             diagnostics: diagnostics)
     }
 
+    private static func navigationDepth(of entry: XMLElement, ncx: Bool) -> Int {
+        var depth = 0
+        var parent = entry.parent
+        while let node = parent as? XMLElement {
+            if ncx {
+                if node.localName == "navMap" { break }
+                if node.localName == "navPoint" { depth += 1 }
+            } else if node.uri == xhtml {
+                if node.localName == "nav" { break }
+                if node.localName == "ol" || node.localName == "ul" { depth += 1 }
+            }
+            parent = node.parent
+        }
+        // Die äußerste XHTML-Liste entspricht der ersten NCX-Ebene.
+        return ncx ? depth : max(0, depth - 1)
+    }
+
     private func readNavigation() -> [EPUBNavigationEntry] {
         var result = [EPUBNavigationEntry]()
         let chapterByPath = Dictionary(uniqueKeysWithValues: chapters.map { ($0.path, $0.number) })
@@ -221,7 +247,7 @@ final class EPUBSelectionPackage {
                         ? root.localName == "ncx" : root.localName == "html" && root.uri == Self.xhtml)
                 else { throw ImportFailure("invalid EPUB navigation root") }
                 let nodes = Self.elements(xml)
-                let links: [(String, String)]
+                let links: [(href: String, title: String, depth: Int)]
                 if item.type == "application/x-dtbncx+xml" {
                     links = nodes.filter { $0.localName == "navPoint" }.compactMap { point in
                         guard
@@ -231,7 +257,8 @@ final class EPUBSelectionPackage {
                         return (
                             href,
                             point.elements(forLocalName: "navLabel", uri: point.uri ?? "").first?.stringValue
-                                ?? ""
+                                ?? "",
+                            Self.navigationDepth(of: point, ncx: true)
                         )
                     }
                 } else {
@@ -244,11 +271,11 @@ final class EPUBSelectionPackage {
                     links = anchors.filter { $0.localName == "a" && $0.uri == Self.xhtml }.compactMap {
                         node in
                         node.unqualifiedAttribute(forName: "href")?.stringValue.map {
-                            ($0, node.stringValue ?? "")
+                            ($0, node.stringValue ?? "", Self.navigationDepth(of: node, ncx: false))
                         }
                     }
                 }
-                for (href, title) in links {
+                for (href, title, depth) in links {
                     let pieces = href.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
                     guard let target = try? ImportPackagePath.resolve(String(pieces[0]), relativeTo: path),
                         let chapter = chapterByPath[target]
@@ -272,7 +299,9 @@ final class EPUBSelectionPackage {
                         continue
                     }
                     result.append(
-                        .init(chapter: chapter, title: Self.bounded(title) ?? "", fragment: fragment))
+                        .init(
+                            chapter: chapter, title: Self.bounded(title) ?? "", fragment: fragment,
+                            depth: depth))
                     if result.count > 4096 { return result }
                 }
             } catch {

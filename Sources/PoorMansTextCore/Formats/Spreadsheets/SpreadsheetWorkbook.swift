@@ -43,12 +43,36 @@ struct SpreadsheetCell: Equatable, Sendable {
 
 struct SpreadsheetSheet: Equatable, Sendable {
     let name: String
-    var rows: [[SpreadsheetCell]]
+    var rows: SpreadsheetRows
     var sourceIndex: Int? = nil
     var visibility: SpreadsheetSheetVisibility = .visible
     var originRow = 0
     var originColumn = 0
     var selectionLabel: String? = nil
+
+    init(
+        name: String, rows: [[SpreadsheetCell]], sourceIndex: Int? = nil,
+        visibility: SpreadsheetSheetVisibility = .visible, originRow: Int = 0,
+        originColumn: Int = 0, selectionLabel: String? = nil
+    ) {
+        self.init(
+            name: name, rowStorage: .dense(rows), sourceIndex: sourceIndex, visibility: visibility,
+            originRow: originRow, originColumn: originColumn, selectionLabel: selectionLabel)
+    }
+
+    init(
+        name: String, rowStorage: SpreadsheetRows, sourceIndex: Int? = nil,
+        visibility: SpreadsheetSheetVisibility = .visible, originRow: Int = 0,
+        originColumn: Int = 0, selectionLabel: String? = nil
+    ) {
+        self.name = name
+        rows = rowStorage
+        self.sourceIndex = sourceIndex
+        self.visibility = visibility
+        self.originRow = originRow
+        self.originColumn = originColumn
+        self.selectionLabel = selectionLabel
+    }
 }
 
 struct SpreadsheetWorkbook: Equatable, Sendable {
@@ -170,8 +194,95 @@ enum SpreadsheetMarkdownRenderer {
         style: SpreadsheetRendering,
         maximumOutputBytes: Int = SpreadsheetLimits.maximumOutputBytes
     ) throws -> String {
-        try SpreadsheetLimits.validate(workbook)
         var output = BoundedSpreadsheetOutput(maximumBytes: maximumOutputBytes)
+        try render(workbook, sourceURL: sourceURL, style: style, to: &output)
+        return output.value
+    }
+
+    static func write(_ workbook: SpreadsheetWorkbook, context: AdapterConversionContext) throws -> String {
+        try withStagedOutput(context) { output in
+            try render(
+                workbook, sourceURL: context.inputURL, style: context.options.spreadsheetRendering,
+                to: &output)
+        }
+    }
+
+    static func writeDelimited(
+        rowCount: Int, columnCount: Int, longestBackticks: Int,
+        context: AdapterConversionContext, rows: (([SpreadsheetCell]) throws -> Void) throws -> Void
+    ) throws -> String {
+        try withStagedOutput(context) { output in
+            let sheet = SpreadsheetSheet(
+                name: context.inputURL.deletingPathExtension().lastPathComponent, rows: [])
+            let heading = MarkdownEscaping.heading(sheet.name)
+            try output.append("# " + heading)
+            try ConversionExecution.report(unit: .sheet, completed: 0, total: 1)
+            try output.append("\n\n## Sheet: " + heading + "\n\n")
+            guard rowCount > 0 else {
+                try output.append("_Empty sheet._\n")
+                return
+            }
+            switch context.options.spreadsheetRendering {
+            case .markdownTable:
+                var index = 0
+                try rows { row in
+                    if index > 0 { try output.append("\n") }
+                    try appendTableRow(
+                        SpreadsheetRow(row), sheet: sheet, rowIndex: index, columnCount: columnCount,
+                        to: &output)
+                    if index == 0 { try appendTableSeparator(columnCount: columnCount, to: &output) }
+                    index += 1
+                }
+            case .tabSeparated:
+                // Ein extrem langer Fence muss ins gesamte Restbudget passen,
+                // bevor sein String angelegt wird.
+                let fenceLength = max(3, longestBackticks + 1)
+                guard fenceLength <= output.remainingBytes / 2 else {
+                    throw SpreadsheetRenderError("the spreadsheet output exceeds the supported size limit")
+                }
+                let fence = String(repeating: "`", count: fenceLength)
+                try output.append(fence + "tsv\n")
+                var index = 0
+                try rows { row in
+                    try appendTSVRow(
+                        SpreadsheetRow(row), sheet: sheet, rowIndex: index, columnCount: columnCount,
+                        to: &output)
+                    index += 1
+                }
+                try output.append("\n" + fence)
+            }
+            try output.append("\n")
+        }
+    }
+
+    private static func withStagedOutput(
+        _ context: AdapterConversionContext, body: (inout BoundedSpreadsheetOutput) throws -> Void
+    ) throws -> String {
+        let name = context.inputURL.deletingPathExtension().lastPathComponent + ".md"
+        let url = context.stagedOutputDirectory.appendingPathComponent(name)
+        let handle: FileHandle
+        do {
+            try Data().write(to: url, options: .withoutOverwriting)
+            handle = try FileHandle(forWritingTo: url)
+        } catch {
+            throw ConversionError.fileSystemFailure(error.localizedDescription)
+        }
+        defer { try? handle.close() }
+        var output = BoundedSpreadsheetOutput(
+            maximumBytes: SpreadsheetLimits.maximumOutputBytes, handle: handle)
+        try body(&output)
+        try output.flush()
+        do { try handle.close() } catch {
+            throw ConversionError.fileSystemFailure(error.localizedDescription)
+        }
+        return name
+    }
+
+    private static func render(
+        _ workbook: SpreadsheetWorkbook, sourceURL: URL, style: SpreadsheetRendering,
+        to output: inout BoundedSpreadsheetOutput
+    ) throws {
+        try SpreadsheetLimits.validate(workbook)
         try output.append(
             "# \(MarkdownEscaping.heading(sourceURL.deletingPathExtension().lastPathComponent))"
         )
@@ -199,16 +310,26 @@ enum SpreadsheetMarkdownRenderer {
             }
         }
         try output.append("\n")
-        return output.value
     }
 
     private static func appendMarkdownTable(
-        _ rows: [[SpreadsheetCell]],
+        _ rows: SpreadsheetRows,
         sheet: SpreadsheetSheet,
         to output: inout BoundedSpreadsheetOutput
     ) throws {
-        let columnCount = max(1, rows.map(\.count).max() ?? 0)
+        let columnCount = max(1, rows.reduce(0) { max($0, $1.count) })
         try appendTableRow(rows[0], sheet: sheet, rowIndex: 0, columnCount: columnCount, to: &output)
+        try appendTableSeparator(columnCount: columnCount, to: &output)
+        for (rowIndex, row) in rows.enumerated().dropFirst() {
+            try ConversionExecution.check()
+            try output.append("\n")
+            try appendTableRow(row, sheet: sheet, rowIndex: rowIndex, columnCount: columnCount, to: &output)
+        }
+    }
+
+    private static func appendTableSeparator(columnCount: Int, to output: inout BoundedSpreadsheetOutput)
+        throws
+    {
         try output.append("\n| ")
         for column in 0..<columnCount {
             if column > 0 {
@@ -217,15 +338,10 @@ enum SpreadsheetMarkdownRenderer {
             try output.append("---")
         }
         try output.append(" |")
-        for (rowIndex, row) in rows.enumerated().dropFirst() {
-            try ConversionExecution.check()
-            try output.append("\n")
-            try appendTableRow(row, sheet: sheet, rowIndex: rowIndex, columnCount: columnCount, to: &output)
-        }
     }
 
     private static func appendTableRow(
-        _ row: [SpreadsheetCell],
+        _ row: SpreadsheetRow,
         sheet: SpreadsheetSheet,
         rowIndex: Int,
         columnCount: Int,
@@ -255,7 +371,18 @@ enum SpreadsheetMarkdownRenderer {
     }
 
     private static func escapedMarkdownText(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: "\n")
+        // Häufige Zellwerte wie Zahlen brauchen weder Foundation-Ersetzungen
+        // noch eine Graphem-Zerlegung. Enthält der Wert ein Escape-Zeichen,
+        // behalten wir die bisherige Zeichen- und Zeilenbehandlung bei.
+        guard
+            text.utf8.contains(where: {
+                switch $0 {
+                case 10, 13, 33, 38, 40, 41, 42, 60, 62, 91...93, 95...96, 124, 126: true
+                default: false
+                }
+            })
+        else { return text }
+        return text.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n")
             .map(MarkdownEscaping.inlineLiteral)
@@ -278,11 +405,11 @@ enum SpreadsheetMarkdownRenderer {
     }
 
     private static func appendTabSeparatedBlock(
-        _ rows: [[SpreadsheetCell]],
+        _ rows: SpreadsheetRows,
         sheet: SpreadsheetSheet,
         to output: inout BoundedSpreadsheetOutput
     ) throws {
-        let columnCount = max(1, rows.map(\.count).max() ?? 0)
+        let columnCount = max(1, rows.reduce(0) { max($0, $1.count) })
         let longestTicks = try longestBacktickRunWithinBudget(
             rows,
             columnCount: columnCount,
@@ -292,23 +419,29 @@ enum SpreadsheetMarkdownRenderer {
         try output.append("\(fence)tsv\n")
         for (rowIndex, row) in rows.enumerated() {
             try ConversionExecution.check()
-            if rowIndex > 0 {
-                try output.append("\n")
-            }
-            for column in 0..<columnCount {
-                if column > 0 {
-                    try output.append("\t")
-                }
-                if row.indices.contains(column) {
-                    let offset = output.byteCount
-                    try output.append(tsvCell(row[column]))
-                    recordCell(
-                        sheet: sheet, row: rowIndex, column: column, offset: offset,
-                        length: output.byteCount - offset)
-                }
-            }
+            try appendTSVRow(row, sheet: sheet, rowIndex: rowIndex, columnCount: columnCount, to: &output)
         }
         try output.append("\n\(fence)")
+    }
+
+    private static func appendTSVRow(
+        _ row: SpreadsheetRow,
+        sheet: SpreadsheetSheet,
+        rowIndex: Int,
+        columnCount: Int,
+        to output: inout BoundedSpreadsheetOutput
+    ) throws {
+        if rowIndex > 0 { try output.append("\n") }
+        for column in 0..<columnCount {
+            if column > 0 { try output.append("\t") }
+            if row.indices.contains(column) {
+                let offset = output.byteCount
+                try output.append(tsvCell(row[column]))
+                recordCell(
+                    sheet: sheet, row: rowIndex, column: column, offset: offset,
+                    length: output.byteCount - offset)
+            }
+        }
     }
 
     private static func tsvCell(_ cell: SpreadsheetCell) -> String {
@@ -341,7 +474,8 @@ enum SpreadsheetMarkdownRenderer {
     }
 
     private static func escapedTSVText(_ text: String) -> String {
-        text.replacingOccurrences(of: "\\", with: "\\\\")
+        guard text.utf8.contains(where: { $0 == 9 || $0 == 10 || $0 == 13 || $0 == 92 }) else { return text }
+        return text.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\r\n", with: "\\n")
             .replacingOccurrences(of: "\r", with: "\\n")
             .replacingOccurrences(of: "\n", with: "\\n")
@@ -362,7 +496,7 @@ enum SpreadsheetMarkdownRenderer {
     /// Escaping vergrößert jeden Zelltext nur, die rohe UTF-8-Länge wird also
     /// nie überschätzt.
     private static func longestBacktickRunWithinBudget(
-        _ rows: [[SpreadsheetCell]],
+        _ rows: SpreadsheetRows,
         columnCount: Int,
         budget: Int
     ) throws -> Int {
@@ -381,8 +515,9 @@ enum SpreadsheetMarkdownRenderer {
                     "the spreadsheet output exceeds the supported size limit"
                 )
             }
-            for column in 0..<columnCount where row.indices.contains(column) {
-                let text = row[column].displayText
+            let columns = row.storedColumns
+            for index in 0..<(columns?.count ?? row.count) {
+                let text = row[columns?[index] ?? index].displayText
                 lowerBoundBytes += text.utf8.count
                 guard lowerBoundBytes <= budget else {
                     throw SpreadsheetRenderError(
@@ -395,7 +530,7 @@ enum SpreadsheetMarkdownRenderer {
         return longest
     }
 
-    private static func longestBacktickRun(in text: String) -> Int {
+    static func longestBacktickRun(in text: String) -> Int {
         var longest = 0
         var current = 0
         for character in text {
@@ -414,9 +549,11 @@ private struct BoundedSpreadsheetOutput {
     private(set) var value = ""
     private(set) var byteCount = 0
     private let maximumBytes: Int
+    private let handle: FileHandle?
 
-    init(maximumBytes: Int) {
+    init(maximumBytes: Int, handle: FileHandle? = nil) {
         self.maximumBytes = max(0, maximumBytes)
+        self.handle = handle
     }
 
     /// Wie viele Bytes noch geschrieben werden dürfen. Ein Vorlauf, der Arbeit
@@ -431,10 +568,21 @@ private struct BoundedSpreadsheetOutput {
         }
         value.append(fragment)
         byteCount += addedBytes
+        if handle != nil, value.utf8.count >= 65_536 { try flush() }
+    }
+
+    mutating func flush() throws {
+        guard let handle, !value.isEmpty else { return }
+        do {
+            try autoreleasepool { try handle.write(contentsOf: Data(value.utf8)) }
+        } catch {
+            throw ConversionError.fileSystemFailure(error.localizedDescription)
+        }
+        value.removeAll(keepingCapacity: true)
     }
 }
 
-private struct SpreadsheetRenderError: LocalizedError {
+struct SpreadsheetRenderError: LocalizedError {
     let reason: String
     init(_ reason: String) { self.reason = reason }
     var errorDescription: String? { reason }

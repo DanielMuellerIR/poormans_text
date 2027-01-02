@@ -28,12 +28,15 @@ internal sealed class ReceiptBatchWindow : ReceiptWindow
     private readonly Button chooseFiles;
     private readonly Button chooseFolder;
     private readonly Button apply;
+    private readonly Button exportCsv;
+    private readonly Button revealCsv;
     private readonly Button cancel;
     private readonly RadioButton beside;
     private readonly RadioButton custom;
     private ReceiptMask? mask;
     private string? maskPath;
     private string? outputDirectory;
+    private string? publishedCsv;
     private CancellationTokenSource? active;
     private bool closing;
     private bool switchingDestination;
@@ -117,11 +120,18 @@ internal sealed class ReceiptBatchWindow : ReceiptWindow
         Add(location, destinationRow, 4);
         Add(footer, Group(T("JSON Destination", "Ziel für JSON-Dateien"), location, fitWidth: true));
         var actionRow = new DockPanel();
-        apply = AsyncButton(T("Apply Mask", "Maske anwenden"), RunBatchAsync, "receiptBatchApply",
+        apply = AsyncButton(T("Apply Mask", "Maske anwenden"), () => RunBatchAsync(), "receiptBatchApply",
             T("Writes one new JSON file per receipt.", "Schreibt eine neue JSON-Datei je Beleg."));
         apply.IsDefault = true;
+        exportCsv = AsyncButton(T("Export Combined CSV…", "Gemeinsame CSV exportieren…"), ExportCsvAsync,
+            "receiptBatchExportCsv", T("Writes a single CSV for all receipts, including detected invoice rows.",
+                "Schreibt eine gemeinsame CSV mit allen Belegen und erkannten Rechnungspositionen."));
+        revealCsv = Button(T("Reveal CSV", "CSV anzeigen"), RevealCsv, "receiptBatchRevealCsv",
+            T("Shows the exported CSV in File Explorer.", "Zeigt die exportierte CSV im Datei-Explorer."));
         cancel = Button(T("Cancel Batch", "Stapel abbrechen"), Cancel, "receiptBatchCancel");
-        var buttons = Row(apply, cancel);
+        var buttons = Wrap(revealCsv, exportCsv, apply, cancel);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.MaxWidth = 390;
         DockPanel.SetDock(buttons, Dock.Right);
         actionRow.Children.Add(buttons);
         var progressPanel = new StackPanel();
@@ -257,11 +267,33 @@ internal sealed class ReceiptBatchWindow : ReceiptWindow
         }
     }
 
-    private async Task RunBatchAsync()
+    private async Task ExportCsvAsync()
+    {
+        if (active != null || mask == null || inputs.Count == 0)
+            return;
+        var picker = new SaveFileDialog
+        {
+            Filter = "CSV|*.csv", Title = T("Export Combined Receipt CSV", "Gemeinsame Beleg-CSV exportieren"),
+            FileName = "receipts.csv", AddExtension = true, DefaultExt = ".csv", OverwritePrompt = false,
+        };
+        if (picker.ShowDialog(this) == true)
+            await RunBatchAsync(picker.FileName);
+    }
+
+    private void RevealCsv()
+    {
+        if (publishedCsv == null)
+            return;
+        try { Reveal(publishedCsv); }
+        catch (Exception error) when (OperationError(error)) { Error(error.Message); }
+    }
+
+    private async Task RunBatchAsync(string? csvOutput = null)
     {
         if (active != null || mask == null || inputs.Count == 0)
             return;
         items.Clear();
+        publishedCsv = null;
         var cancellation = new CancellationTokenSource();
         active = cancellation;
         string[] sources = [.. inputs];
@@ -274,7 +306,14 @@ internal sealed class ReceiptBatchWindow : ReceiptWindow
         {
             using var snapshot = new MainWindow.ProfileSnapshot(ReceiptClient.Json(mask));
             var response = await Client.ExtractAsync(snapshot.FileName, sources, outputDirectory, cancellation.Token,
-                new Progress<string>(OnProgress));
+                new Progress<string>(OnProgress), csvOutput);
+            if (csvOutput != null && response.Data.String("output") is { } reported)
+            {
+                string path = CliPath.Native(reported);
+                if (Path.IsPathFullyQualified(path) && string.Equals(Path.GetFullPath(path),
+                    Path.GetFullPath(csvOutput), StringComparison.OrdinalIgnoreCase))
+                    publishedCsv = path;
+            }
             var returned = ReceiptClient.Decode<ReceiptBatchResult[]>(response.Data.Field("items")) ?? [];
             var sourceSet = sources.ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var item in returned)
@@ -338,6 +377,7 @@ internal sealed class ReceiptBatchWindow : ReceiptWindow
     private void ResetResults()
     {
         items.Clear();
+        publishedCsv = null;
         progress.Value = 0;
         progress.Visibility = Visibility.Collapsed;
         Status(progressText, "");
@@ -349,6 +389,10 @@ internal sealed class ReceiptBatchWindow : ReceiptWindow
         bool idle = active == null;
         apply.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         apply.IsEnabled = idle && mask != null && inputs.Count > 0;
+        exportCsv.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
+        exportCsv.IsEnabled = apply.IsEnabled;
+        revealCsv.Visibility = idle && publishedCsv != null ? Visibility.Visible : Visibility.Collapsed;
+        revealCsv.ToolTip = publishedCsv;
         cancel.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
         cancel.IsEnabled = active is { IsCancellationRequested: false };
         chooseMask.IsEnabled = chooseFiles.IsEnabled = beside.IsEnabled = custom.IsEnabled = idle;

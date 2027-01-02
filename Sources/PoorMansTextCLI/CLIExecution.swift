@@ -8,7 +8,8 @@ func convertToStandardOutput(
     _ inputURL: URL, options: ConversionOptions, arguments: ParsedArguments,
     cancellation: ConversionCancellationToken
 ) throws {
-    let result = try DocumentConverter().convert(
+    let converter = arguments.literalText ? DocumentConverter.literalText : DocumentConverter()
+    let result = try converter.convert(
         ConversionRequest(
             inputURL: inputURL, destination: .temporary, options: options,
             expectedSourceIdentity: arguments.expectedSourceIdentity),
@@ -19,6 +20,16 @@ func convertToStandardOutput(
     try writeToStandardOutput(result, cancellation: cancellation)
 }
 
+private func readMarkdownBlock(_ file: FileHandle) throws -> Data? {
+    // Foundation hält sonst die temporären NSData-Objekte bis zum Ende
+    // der Kommandozeilenanwendung und damit den gesamten Text im Speicher.
+    #if canImport(ObjectiveC)
+    return try autoreleasepool { try file.read(upToCount: 256 * 1024) }
+    #else
+    return try file.read(upToCount: 256 * 1024)
+    #endif
+}
+
 func writeToStandardOutput(_ result: ConversionResult, cancellation: ConversionCancellationToken) throws {
     try cancellation.checkCancellation()
     guard !result.isCollection else {
@@ -26,14 +37,33 @@ func writeToStandardOutput(_ result: ConversionResult, cancellation: ConversionC
             "--stdout cannot represent a document collection. Choose an output folder or Textbundle to retain its documents and links."
         )
     }
-    let markdown: Data
     do {
-        markdown = try Data(contentsOf: result.markdownFile)
+        let file = try FileHandle(forReadingFrom: result.markdownFile)
+        defer { try? file.close() }
+        var pending = Data()
+        while let block = try readMarkdownBlock(file), !block.isEmpty {
+            try cancellation.checkCancellation()
+            pending.append(block)
+            // Die Windows-Konsole dekodiert jeden Aufruf einzeln. Das letzte
+            // Zeichen kann unvollständig sein und geht in den nächsten Block.
+            var end = pending.endIndex - 1
+            while end > pending.startIndex && pending[end] & 0xC0 == 0x80
+                && pending.endIndex - end < 4
+            { end -= 1 }
+            if end > pending.startIndex {
+                try writeOutput(pending[..<end])
+                pending = Data(pending[end...])
+            }
+        }
+        try cancellation.checkCancellation()
+        if !pending.isEmpty { try writeOutput(pending) }
+    } catch let error as CLIOutputError {
+        throw error
+    } catch let error as ConversionError {
+        throw error
     } catch {
         throw ConversionError.fileSystemFailure(error.localizedDescription)
     }
-    try cancellation.checkCancellation()
-    try writeOutput(markdown)
     for warning in result.warnings {
         writeWarning(warning)
     }
@@ -64,12 +94,24 @@ func convertBatch(
     options: ConversionOptions,
     cancellation: ConversionCancellationToken
 ) throws -> CLIExitCode {
-    let requests = inputs.map {
+    var requests = inputs.map {
         ConversionRequest(
             inputURL: $0.url,
             destination: batchDestination(for: $0, outputRoot: arguments.outputURL, options: options),
             options: options)
     }
+    if arguments.plan || arguments.renameConflicts {
+        let plan = try BatchPreflight(
+            requests, outputRoots: arguments.outputURL.map { [$0] } ?? [],
+            protecting: sources, inspect: arguments.plan, cancellation: cancellation,
+            processTimeout: arguments.timeout)
+        if arguments.plan {
+            try writeJSON(JSONBatchPlan(results: plan.entries.map(JSONBatchPlan.Entry.init)))
+            return .success
+        }
+        requests = plan.entries.map { $0.resolved(rename: true) }
+    }
+    let jobs = arguments.automaticJobs ? BatchPreflight.parallelism(for: requests) : arguments.jobs
     let handler: BatchConversionProgressHandler?
     if arguments.progress {
         let output = BatchProgressOutput()
@@ -86,7 +128,7 @@ func convertBatch(
         handler = nil
     }
     let results = try BatchConverter().convert(
-        requests, jobs: arguments.jobs,
+        requests, jobs: jobs,
         outputRoots: arguments.outputURL.map { [$0] } ?? [], protecting: sources, cancellation: cancellation,
         processTimeout: arguments.timeout, progress: handler)
     var entries: [JSONBatchEntry] = []
@@ -149,5 +191,36 @@ func progressHandler(_ arguments: ParsedArguments, input: URL) -> ConversionProg
     return { value in
         let detail = conversionProgressDetail(value)
         writeDiagnostic("Progress: \(input.lastPathComponent): \(value.phase.rawValue)\(detail)\n")
+    }
+}
+
+private struct JSONBatchPlan: Encodable {
+    let ok = true
+    let version = ProductInfo.version
+    let results: [Entry]
+    struct Entry: Encodable {
+        let input: String
+        let enumeratedInput: String?
+        let inputID: String
+        let outputDirectory: String
+        let format: String
+        let missingTools: [String]
+        let conflict: Bool
+        let suggestedOutputDirectory: String?
+        init(_ value: BatchPreflight.Entry) {
+            let url = value.request.inputURL
+            input = canonicalPath(url)
+            inputID = EnumeratedInput.planInputID(url, resolvedTarget: input)
+            #if os(Windows)
+            enumeratedInput = nil  // reportedPath behält unter Windows den aufgezählten Pfad.
+            #else
+            enumeratedInput = input.utf8.elementsEqual(url.path.utf8) ? nil : url.path
+            #endif
+            outputDirectory = canonicalPath(value.destination)
+            format = value.format?.rawValue ?? "unknown"
+            missingTools = value.missingTools.map(\.rawValue)
+            conflict = value.conflict
+            suggestedOutputDirectory = value.alternative.map(canonicalPath)
+        }
     }
 }

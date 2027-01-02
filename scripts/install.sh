@@ -126,7 +126,8 @@ rename_path="$rename_directory/rename-path"
 rename_digest="$(/usr/bin/shasum -a 256 < "$rename_path")"
 
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-dmg="$project_root/Poor-Mans-Text-$version.dmg"
+dist_directory="$project_root/dist"
+dmg="$dist_directory/Poor-Mans-Text-$version.dmg"
 checksum="$dmg.sha256"
 # Nur der Release-Weg legt diese Artefakte an. Ein reiner Installationslauf darf
 # nicht daran scheitern, dass das DMG dieser Version schon veröffentlicht ist.
@@ -179,12 +180,13 @@ xcrun stapler staple "$app"
 "$script_directory/verify_bundle.sh" "$app" --notarized
 refresh_root_artifacts
 
-# Veröffentlicht das fertige Paar aus DMG und Prüfsumme im Repo-Root.
+# Veröffentlicht das fertige Paar aus DMG und Prüfsumme in dist/.
 #
 # Die finale DMG-Datei erscheint zuletzt und kennzeichnet ein vollständiges Paar.
 # Nach einem Signal zählt die sichtbare Identität, weil der atomare Move bereits
 # vollzogen sein kann, obwohl der Prozess einen Fehlerstatus zurückliefert.
 publish_release_artifacts() {
+    /bin/mkdir -p -- "$dist_directory"
     checksum_identity="$(/usr/bin/stat -f '%d:%i' "$staged_checksum")"
     dmg_identity="$(/usr/bin/stat -f '%d:%i' "$staged_dmg")"
     published_checksum=1

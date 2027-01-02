@@ -65,6 +65,19 @@ Die SHA-256-Datei enthält die Prüfsummen von ZIP und Setup. Vergleiche die
 Werte mit `Get-FileHash -Algorithm SHA256` und einer vertrauenswürdigen Kopie der
 Prüfsummen. Eine Prüfsumme allein bestätigt keinen Herausgeber.
 
+### Gegenproben für die Windows-Oberfläche
+
+- Während der Updatesuche einen modalen Dialog öffnen. Vor dem Angebot
+  die eigenen Nebenfenster und den nativen Fensterzustand prüfen.
+  `Window.IsEnabled` kann trotz nativ gesperrtem Besitzerfenster wahr bleiben.
+  Die Prüfung in `UpdateWindow.cs` nutzt deshalb auch `IsWindowEnabled`.
+- Das von `OpenVerifiedIdentity()` zurückgegebene Lesehandle bis zum
+  Prozessende halten. `FILE_SHARE_READ` erlaubt dem Loader den Start des
+  geprüften Setups und blockiert Schreib- und Löschzugriffe.
+- In der echten WebView2-Vorschau die geladenen Schnitte von Geist und
+  Geist Mono prüfen. Eine weitere Sicherheitsrichtlinie im Vorschaudokument
+  kann die Schriften trotz korrekter CSS-Deklaration blockieren.
+
 ## Komponenten
 
 Die Programmdateien enthalten die passenden Swift- und .NET-Laufzeiten. Der

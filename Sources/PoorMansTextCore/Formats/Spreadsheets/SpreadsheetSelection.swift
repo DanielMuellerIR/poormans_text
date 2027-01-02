@@ -11,9 +11,25 @@ public struct SpreadsheetSheetSummary: Codable, Hashable, Sendable {
     public let isReadable: Bool
 }
 
+public struct SpreadsheetSheetPreview: Codable, Hashable, Sendable {
+    public let sheetIndex: Int
+    /// Sichtbare Werte links oben, ohne Formeln oder Linkziele.
+    public let rows: [[String]]
+}
+
 public struct SpreadsheetContentSummary: Codable, Sendable {
     public let sourceIdentity: ConversionSourceIdentity
     public let sheets: [SpreadsheetSheetSummary]
+    public let previews: [SpreadsheetSheetPreview]?
+
+    init(
+        sourceIdentity: ConversionSourceIdentity, sheets: [SpreadsheetSheetSummary],
+        previews: [SpreadsheetSheetPreview]? = nil
+    ) {
+        self.sourceIdentity = sourceIdentity
+        self.sheets = sheets
+        self.previews = previews
+    }
 }
 
 public enum SpreadsheetSheetSelection: Codable, Hashable, Sendable {
@@ -212,6 +228,24 @@ struct SpreadsheetSelectionError: LocalizedError {
 }
 
 extension SpreadsheetWorkbook {
+    var contentSelectionPreviews: [SpreadsheetSheetPreview] {
+        sheets.enumerated().compactMap { index, sheet in
+            let rows = sheet.rows.prefix(4).map { row in
+                row.prefix(4).map { cell in
+                    let value = cell.displayText
+                    guard value.utf8.count > 128 else { return value }
+                    var bytes = Data(value.utf8.prefix(125))
+                    for _ in 0..<3 where String(data: bytes, encoding: .utf8) == nil {
+                        bytes.removeLast()
+                    }
+                    return String(decoding: bytes, as: UTF8.self) + "…"
+                }
+            }
+            guard rows.contains(where: { $0.contains { !$0.isEmpty } }) else { return nil }
+            return SpreadsheetSheetPreview(sheetIndex: sheet.sourceIndex ?? index + 1, rows: rows)
+        }
+    }
+
     var summaries: [SpreadsheetSheetSummary] {
         if !sheetSummaries.isEmpty { return sheetSummaries }
         return sheets.enumerated().map {
@@ -241,7 +275,7 @@ extension SpreadsheetWorkbook {
             let columns = sheet.rows.reduce(0) { max($0, $1.count) }
             let regions = try selection.disjointRanges(rowCount: sheet.rows.count, columnCount: columns)
             if regions.isEmpty {
-                sheet.rows = []
+                sheet.rows = .dense([])
                 sheet.selectionLabel = "Source sheet \(index) · Selected ranges contain no populated cells"
                 result.sheets.append(sheet)
             }
@@ -256,15 +290,14 @@ extension SpreadsheetWorkbook {
                 region.originRow = range.firstRow - 1
                 region.originColumn = range.firstColumn - 1
                 region.selectionLabel = "Source sheet \(index) · Range \(range)"
-                region.rows = []
+                var regionRows = [SpreadsheetRow]()
+                regionRows.reserveCapacity(height)
+                let columns = (range.firstColumn - 1)..<range.lastColumn
                 for rowIndex in (range.firstRow - 1)..<range.lastRow {
                     try ConversionExecution.check()
-                    let row = sheet.rows[rowIndex]
-                    region.rows.append(
-                        ((range.firstColumn - 1)..<range.lastColumn).map {
-                            row.indices.contains($0) ? row[$0] : .empty
-                        })
+                    regionRows.append(sheet.rows[rowIndex].selectingColumns(columns))
                 }
+                region.rows = .compact(regionRows)
                 result.sheets.append(region)
             }
         }

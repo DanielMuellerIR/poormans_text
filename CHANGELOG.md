@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.41.38 — 2027-01-02
+
+- Batch approval binds confirmed selections to both the enumerated path and its resolved target, keeps links distinct, and supports large selections up to the CLI byte limit. Retrying a failed scan shows the review again.
+- Receipt extraction follows the actual text direction on rotated pages, handles mixed text orientations and display-only page rotation for tables, checks uncertain column headings, and distinguishes payment rows from unexpected line items after invoice totals.
+- Queue history and CSV export retain individual errors when a batch cannot finish.
+
+## 0.41.37 — Release candidate
+
+- Keep confirmed batch plans tied to the selected sources, validate output roots and protect source packages during planning and publication.
+- Correct receipt rotation, invoice table extraction and review warnings for uncertain OCR. Show the selected evidence and report CSV exports only after the file is saved.
+- Preserve the target and document binding of GTK profiles, resume queued jobs after conversion and keep selected Markdown search hits visible across preview sections.
+- Restore whole-batch retry on macOS, recognize ODP headings and handle incomplete CSV rows while detecting separators.
+
+## 0.41.36 — Release candidate
+
+- Provide searchable conversion results, contextual recovery actions, grouped options and a batch queue in the desktop apps.
+- Add a read-only batch plan, automatic worker selection, conflict renaming and explicit literal text import to the CLI.
+- Stream delimited tables and avoid allocating empty cells in sparse XLSX rows.
+- Add visual content selection, profile comparison and review tools for long Markdown results.
+- Read image-only PDF receipts with local OCR, compare sample receipts, identify common invoice line items, check printed totals and export a combined CSV.
+- Optimize macOS release binaries for size and compress the embedded icon losslessly, saving 550,972 bytes in the icon alone.
+- Shorten the first-run instructions and add a German user guide and a separate CLI reference.
+
+## 0.41.35 — Release candidate
+
+- Windows: keep ordinary destination changes when another app instance selects a profile, and recover defaults from a null conversion record.
+- Windows: serialize startup update checks and keep manual checks available when local settings cannot be saved.
+- Windows: exclude PDF clip regions of uncertain fill from automatic OCR decisions and identify read-only executables during setup cleanup.
+- CLI: localize diagnostic text for invalid argument values while retaining the English JSON error contract.
+
 ## 0.41.34 — Release candidate
 
 - Publish the bundled font license with Linux GTK builds.
@@ -10,11 +40,6 @@ All notable changes to this project will be documented in this file.
 - Keep independent Windows settings changes across instances, reserve automatic update checks once per day and recover downloads interrupted before their receipt was saved.
 - Respect the conversion timeout during the Windows LibreOffice probe and allow the Windows media helper to use inventory-based runtime copies from a portable installation.
 - Localize JSON parser diagnostics according to the requested display language.
-
-## 0.41.33 — 2026-12-28 (Linux)
-
-- Include the Swift Markdown and swift-cmark license texts in the Debian, Arch,
-  TAR and ZIP packages.
 
 ## 0.41.32 — 2026-12-27
 

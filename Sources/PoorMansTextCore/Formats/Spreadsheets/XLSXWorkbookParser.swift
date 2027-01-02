@@ -176,7 +176,7 @@ enum XLSXWorkbookParser {
             hyperlinkScannedCells += parsed.hyperlinkScannedCells
             result.sheets.append(
                 SpreadsheetSheet(
-                    name: definition.name, rows: parsed.rows,
+                    name: definition.name, rowStorage: .compact(parsed.rows),
                     sourceIndex: sheetDefinitions.firstIndex(where: {
                         $0.relationshipID == definition.relationshipID
                     }).map { $0 + 1 }, visibility: definition.visibility))
@@ -662,7 +662,7 @@ enum XLSXWorkbookParser {
     }
 
     private struct WorksheetInspection {
-        let rows: [[SpreadsheetCell]]
+        let rows: [SpreadsheetRow]
         let hasMerges: Bool
         let hasFormulaWithoutResult: Bool
         let hasUnsupportedHyperlinks: Bool
@@ -717,7 +717,7 @@ enum XLSXWorkbookParser {
 
         private final class Delegate: NSObject, XMLParserDelegate {
             var diagnostics = BoundedConversionDiagnostics()
-            var rows = [[SpreadsheetCell]]()
+            var rows = [SpreadsheetRow]()
             var hasMerges = false
             var hasFormulaWithoutResult = false
             var hasUnsupportedHyperlinks = false
@@ -735,7 +735,7 @@ enum XLSXWorkbookParser {
             private var columnStyles: [Int: Int] = [:]
             private var columnStyleAssignments = 0
             private var elements: [String] = []
-            private var currentRow: [SpreadsheetCell]?
+            private var currentRow: SpreadsheetRow?
             private var currentCell: CellBuilder?
             private var capture: Capture?
             private(set) var expandedCellCount = 0
@@ -853,10 +853,10 @@ enum XLSXWorkbookParser {
                         expandedCellCount += skippedRows
                     }
                     while rows.count + 1 < rowNumber {
-                        rows.append([])
+                        rows.append(SpreadsheetRow())
                         accountedRowWidths.append(1)
                     }
-                    currentRow = []
+                    currentRow = SpreadsheetRow()
                 } else if elementName == "c", let row = currentRow {
                     // Das Attribut `r` ist laut OOXML freigestellt. Fehlt es,
                     // steht die Zelle in der nächsten freien Spalte dieser Zeile.
@@ -974,7 +974,7 @@ enum XLSXWorkbookParser {
                     capture = nil
                 } else if elementName == "c" {
                     finishCell(parser: parser)
-                } else if elementName == "row", let row = currentRow {
+                } else if elementName == "row", var row = currentRow {
                     if row.isEmpty {
                         guard expandedCellCount < maximumCells else {
                             return fail(SpreadsheetLimits.cellBudgetMessage, parser: parser)
@@ -982,8 +982,9 @@ enum XLSXWorkbookParser {
                         expandedCellCount += 1
                     }
                     accountedRowWidths.append(max(1, row.count))
-                    rows.append(trimmed(row))
                     currentRow = nil
+                    row.trimAfterReading()
+                    rows.append(row)
                     guard rows.count <= SpreadsheetLimits.maximumRows else {
                         return fail(SpreadsheetLimits.rowBudgetMessage, parser: parser)
                     }
@@ -998,10 +999,6 @@ enum XLSXWorkbookParser {
                     expandedCellCount <= maximumCells - cellsToAppend
                 else {
                     return fail(SpreadsheetLimits.cellBudgetMessage, parser: parser)
-                }
-                while currentRow!.count < builder.column { currentRow!.append(.empty) }
-                guard currentRow!.count == builder.column else {
-                    return fail("XLSX cells are not in increasing column order", parser: parser)
                 }
                 do {
                     let original = try builder.cell(sharedStrings: sharedStrings)
@@ -1028,7 +1025,7 @@ enum XLSXWorkbookParser {
                         cell = original
                     }
                     try accountMaterializedText(cell.displayText)
-                    currentRow!.append(cell)
+                    currentRow!.append(cell, at: builder.column)
                     expandedCellCount += cellsToAppend
                     if builder.hasFormulaElement, cell.displayText.isEmpty {
                         hasFormulaWithoutResult = true
@@ -1110,16 +1107,10 @@ enum XLSXWorkbookParser {
 
                     while rows.count <= range.lastRow {
                         accountedRowWidths.append(rows.count < range.firstRow ? 1 : 0)
-                        rows.append([])
+                        rows.append(SpreadsheetRow())
                     }
                     for rowIndex in range.firstRow...range.lastRow {
-                        if rows[rowIndex].count <= range.lastColumn {
-                            rows[rowIndex].append(
-                                contentsOf: repeatElement(
-                                    .empty,
-                                    count: range.lastColumn + 1 - rows[rowIndex].count
-                                ))
-                        }
+                        rows[rowIndex].extend(to: range.lastColumn + 1)
                         for columnIndex in range.firstColumn...range.lastColumn {
                             applyHyperlinkTarget(
                                 target,
@@ -1331,12 +1322,6 @@ enum XLSXWorkbookParser {
             return nil
         }
         return (row - 1, column)
-    }
-
-    private static func trimmed(_ row: [SpreadsheetCell]) -> [SpreadsheetCell] {
-        var row = row
-        while row.last?.isEmpty == true { row.removeLast() }
-        return row
     }
 
     private enum Namespaces {

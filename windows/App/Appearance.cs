@@ -49,7 +49,6 @@ internal static class Appearance
         resources[DropHighlightKey] = contrast ? SystemColors.WindowBrush : Brush(dark ? "#2871afff" : "#211767ce");
         resources[DropOutlineKey] = resources[AccentKey];
         resources[SuccessKey] = contrast ? SystemColors.WindowTextBrush : Brush(dark ? "#31d158" : "#35c759");
-        resources["PmtFailureMark"] = contrast ? SystemColors.WindowTextBrush : Brush(dark ? "#ff4245" : "#ff383c");
         resources[WarningKey] = contrast ? SystemColors.WindowTextBrush : Brush(dark ? "#ffb15c" : "#915000");
         resources[ErrorKey] = contrast ? SystemColors.WindowTextBrush : Brush(dark ? "#ff8181" : "#b7232a");
         resources["PmtText"] = contrast ? SystemColors.WindowTextBrush : Brush(dark ? "#ebebeb" : "#242424");

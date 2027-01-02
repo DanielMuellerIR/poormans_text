@@ -54,7 +54,7 @@ final class AppENEXTests: XCTestCase {
                 XCTAssertEqual(selected.metadata.keywords, ["Tag \(index)"])
                 XCTAssertTrue(selected.diagnostics.contains { $0.location?.note == String(index) })
                 XCTAssertFalse(selected.diagnostics.contains { $0.location?.note != String(index) })
-                model.copyMarkdown(to: board)
+                await model.copyMarkdown(to: board)
                 let text = try XCTUnwrap(board.string(forType: .string))
                 XCTAssertTrue(text.hasPrefix("---\n")); XCTAssertEqual(text.components(separatedBy: "ENEX_APP_BODY_").count - 1, 1)
                 XCTAssertTrue(text.contains("ENEX_APP_BODY_\(index)"))
@@ -68,7 +68,7 @@ final class AppENEXTests: XCTestCase {
             }
             model.selectCollectionDocument(nil)
             XCTAssertNil(model.preview); XCTAssertEqual(model.selectedOutput?.markdownFile, result.markdownFile)
-            model.copyMarkdown(to: board)
+            await model.copyMarkdown(to: board)
             XCTAssertEqual(board.string(forType: .string)?.components(separatedBy: "Duplicate title").count, 4)
             let report = try JSONDecoder().decode(ConversionReport.self, from: Data(contentsOf: XCTUnwrap(result.reportFile)))
             XCTAssertEqual(report.documents?.count, 3); XCTAssertEqual(report.source.sha256, ConversionFileFingerprint.digest(original))

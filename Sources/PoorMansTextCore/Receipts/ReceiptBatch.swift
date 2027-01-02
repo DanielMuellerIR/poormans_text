@@ -19,6 +19,13 @@ public struct ReceiptBatchItem: Codable, Sendable {
 public struct ReceiptBatchSummary: Codable, Sendable {
     public let items: [ReceiptBatchItem]
     public let cancelled: Bool
+    public let output: String?
+
+    public init(items: [ReceiptBatchItem], cancelled: Bool, output: String? = nil) {
+        self.items = items
+        self.cancelled = cancelled
+        self.output = output
+    }
 }
 
 public enum ReceiptBatch {
@@ -33,19 +40,7 @@ public enum ReceiptBatch {
         progress: (@Sendable (Int, Int, ReceiptBatchItem) -> Void)? = nil
     ) throws -> ReceiptBatchSummary {
         try mask.validate()
-        if let outputDirectory {
-            #if os(Windows)
-            guard (try? WindowsFileSystem.Directory.open(at: outputDirectory)) != nil else {
-                throw ReceiptError.invalidOutputDirectory(outputDirectory)
-            }
-            #else
-            var isDirectory: ObjCBool = false
-            guard outputDirectory.isFileURL,
-                FileManager.default.fileExists(atPath: outputDirectory.path, isDirectory: &isDirectory),
-                isDirectory.boolValue
-            else { throw ReceiptError.invalidOutputDirectory(outputDirectory) }
-            #endif
-        }
+        if let outputDirectory { try validateDirectory(outputDirectory) }
         let outputs = inputs.map { destination(for: $0, outputDirectory: outputDirectory) }
         let keys = outputs.map(pathKey)
         let targetCounts = Dictionary(keys.map { ($0, 1) }, uniquingKeysWith: +)
@@ -67,6 +62,91 @@ public enum ReceiptBatch {
         return ReceiptBatchSummary(items: items, cancelled: items.contains { $0.status == .cancelled })
     }
 
+    public static func runCSV(
+        inputs: [URL], mask: ReceiptMask, output: URL,
+        cancellation: ConversionCancellationToken = ConversionCancellationToken(),
+        progress: (@Sendable (Int, Int, ReceiptBatchItem) -> Void)? = nil
+    ) throws -> ReceiptBatchSummary {
+        try mask.validate()
+        guard output.isFileURL, output.pathExtension.lowercased() == "csv" else {
+            throw ReceiptError.invalidDocument("Choose a local .csv output file.")
+        }
+        try validateDirectory(output.deletingLastPathComponent())
+        #if os(Windows)
+        try WindowsFileSystem.validate(output)
+        #elseif os(Linux)
+        try LinuxPathValidation.validate(output)
+        #endif
+        let key = pathKey(output)
+        guard !inputs.contains(where: { pathKey($0) == key }), !ReceiptJSON.destinationExists(output) else {
+            throw ReceiptError.outputConflict(output)
+        }
+        let context = ConversionExecution.Context(
+            cancellation: cancellation, progress: nil, processTimeout: nil)
+        return try ConversionExecution.$current.withValue(context) {
+            var csv = ReceiptCSV(mask: mask)
+            var items: [ReceiptBatchItem] = []
+            for (index, input) in inputs.enumerated() {
+                let item: ReceiptBatchItem
+                do {
+                    try checkCancellation()
+                    let result = try ReceiptExtractor.evaluateForExport(mask, in: ReceiptPDF.read(at: input))
+                    try csv.append(result, source: input)
+                    item = ReceiptBatchItem(
+                        source: input.path, output: nil,
+                        status: result.needsReview ? .reviewRequired : .success,
+                        diagnostic: result.reviewDiagnostic)
+                } catch {
+                    item = ReceiptBatchItem(
+                        source: input.path, output: nil,
+                        status: ConversionExecution.isCancelled || Task.isCancelled ? .cancelled : .failed,
+                        diagnostic: error.localizedDescription)
+                }
+                items.append(item)
+                progress?(index + 1, inputs.count, item)
+            }
+            if ConversionExecution.isCancelled || Task.isCancelled {
+                return cancelledCSV(items)
+            }
+            guard items.contains(where: { $0.status == .success || $0.status == .reviewRequired }) else {
+                return ReceiptBatchSummary(items: items, cancelled: false)
+            }
+            do {
+                try ReceiptJSON.write(csv.data, to: output)
+            } catch {
+                if ConversionExecution.isCancelled || Task.isCancelled {
+                    return cancelledCSV(items)
+                }
+                throw error
+            }
+            return ReceiptBatchSummary(items: items, cancelled: false, output: output.path)
+        }
+    }
+
+    private static func cancelledCSV(_ items: [ReceiptBatchItem]) -> ReceiptBatchSummary {
+        let cancelled = items.map { item in
+            guard item.status == .success || item.status == .reviewRequired else { return item }
+            return ReceiptBatchItem(
+                source: item.source, output: nil, status: .cancelled,
+                diagnostic: "Combined CSV was cancelled.")
+        }
+        return ReceiptBatchSummary(items: cancelled, cancelled: true)
+    }
+
+    private static func validateDirectory(_ url: URL) throws {
+        #if os(Windows)
+        guard (try? WindowsFileSystem.Directory.open(at: url)) != nil else {
+            throw ReceiptError.invalidOutputDirectory(url)
+        }
+        #else
+        var isDirectory: ObjCBool = false
+        guard url.isFileURL,
+            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+            isDirectory.boolValue
+        else { throw ReceiptError.invalidOutputDirectory(url) }
+        #endif
+    }
+
     private static func process(_ input: URL, output: URL, mask: ReceiptMask, conflict: Bool)
         -> ReceiptBatchItem
     {
@@ -82,11 +162,9 @@ public enum ReceiptBatch {
             let document = try ReceiptPDF.read(at: input)
             let result = try ReceiptExtractor.evaluateForExport(mask, in: document)
             try result.write(to: output)
-            let review = result.fields.filter { $0.status.needsReview }.map(\.name)
             return ReceiptBatchItem(
                 source: input.path, output: output.path,
-                status: review.isEmpty ? .success : .reviewRequired,
-                diagnostic: review.isEmpty ? nil : "Review required: " + review.joined(separator: ", "))
+                status: result.needsReview ? .reviewRequired : .success, diagnostic: result.reviewDiagnostic)
         } catch {
             let cancelled = ConversionExecution.isCancelled
             return ReceiptBatchItem(

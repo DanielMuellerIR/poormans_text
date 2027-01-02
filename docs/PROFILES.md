@@ -23,6 +23,13 @@ oder **Aktuelle Einstellungen** klärt den Zustand vor der nächsten Konvertieru
 Aktualisieren/Löschen prüft den zuvor gelesenen Stand gegen parallele Änderungen.
 Laufende Konvertierungen verwenden ihren beim Start eingefrorenen Optionsstand.
 
+Auf dem Mac zeigt **Profile verwalten → Gespeicherte Optionen** den Wert
+jeder Option. Vergleiche ihn mit den aktuellen Einstellungen oder einem
+zweiten Profil. Das Zurücksetzen einer Option ändert nur den aktuellen Wert.
+Beim Export kannst du lokale Pfade auslassen. Eine Dokumentbindung bleibt
+bestehen. Prüfe bei einem Import mit lokalen Pfaden, ob diese auf dem
+Zielrechner verwendet werden sollen.
+
 Neue App-Profile speichern portable Optionen. Zielordner und Batch-Parallelität
 bleiben eigenständige App-Einstellungen. Aktualisierungen/Duplikate behalten
 vorhandene Dokumentbindungen und lokale Ziel-/Werkzeugpfade. Lokale Profile aus

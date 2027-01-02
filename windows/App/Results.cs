@@ -5,6 +5,8 @@ using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
 
@@ -14,57 +16,40 @@ public sealed partial class MainWindow
 {
     private void RenderState()
     {
+        ShowDropPanel();
         dropContent.Children.Clear();
         if (lastRun == null)
             RenderIdle();
-        else if (cancelled && results.Length == 0)
-            RenderCancelled();
-        else if (lastRun.Batch && results.Length > 0 && results.All(result => result.Input.Length > 0))
-            RenderBatch();
-        else if (results.FirstOrDefault() is { Ok: true } result)
-            RenderSuccess(result);
-        else if (results.FirstOrDefault() is { } failure)
-            RenderFailure(failure);
+        else if (results.Length > 0)
+            RenderResults();
         else
             RenderCancelled();
 
-        if (openRejection != null)
+        if (openRejection != null && resultPanel == null)
             AddSpaced(dropContent, CenterText(openRejection, Appearance.WarningKey));
     }
+
+    private Button ChooseFilesButton() => AsyncButton(T("Choose Files…", "Dateien auswählen…"),
+        ChooseDocumentsAsync, "chooseDocuments", T("Choose one or more files to convert.", "Eine oder mehrere Dateien zum Umwandeln auswählen."));
 
     private void RenderIdle()
     {
         AddSpaced(dropContent, DocumentMark(isDrop: true));
-        var title = Heading(T("Drop documents, spreadsheets, PDFs, images, or a folder here",
-            "Dokumente, Tabellen, PDFs, Bilder oder einen Ordner hier ablegen"));
-        title.TextWrapping = TextWrapping.NoWrap;
-        var headline = new Viewbox { Child = title, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
-        AddSpaced(dropContent, headline, 14);
-        var summary = CenterText(T(
-            "A new folder with Markdown and assets is created at the selected\ndestination. A dropped folder is searched for\nsupported documents.",
-            "Am gewählten Ziel entsteht ein neuer Ordner mit Markdown und\nAnhängen. Abgelegte Ordner werden nach unterstützten\nDokumenten durchsucht."),
-            Appearance.SecondaryKey, 13.5);
-        summary.MaxWidth = 400;
-        summary.LineHeight = 16;
-        summary.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        AddSpaced(dropContent, summary, 18);
-        var choose = AsyncButton(T("Choose Document…", "Dokument auswählen…"), ChooseDocumentsAsync, "chooseDocuments");
+        AddSpaced(dropContent, Heading(T("Drop files or a folder here", "Dateien oder Ordner hier ablegen")), 8);
+        AddSpaced(dropContent, CenterText(T("Documents, tables, PDFs and images", "Dokumente, Tabellen, PDFs und Bilder"),
+            Appearance.SecondaryKey), 6);
+        var choose = ChooseFilesButton();
         choose.IsDefault = true;
-        var offer = CenterRow(choose, AsyncButton(T("Select Content…", "Inhalte auswählen…"),
-            ChooseContentAsync, "selectionChoose"));
+        var offer = CenterRow(choose, AsyncButton(T("Choose Folder…", "Ordner auswählen…"), ChooseFolderAsync, "chooseFolder"),
+            AsyncButton(T("Select Content…", "Inhalte auswählen…"), ChooseContentAsync, "selectionChoose",
+                T("Select pages, sheets, slides or chapters.", "Seiten, Blätter, Folien oder Kapitel auswählen.")));
         MainActionRow(offer, large: true);
-        AddSpaced(dropContent, offer, 16);
-        var documentTools = CenterRow();
-        AddReceiptTools(documentTools);
-        if (documentTools.Children.Count > 0)
-        {
-            MainActionRow(documentTools, large: true);
-            AddSpaced(dropContent, documentTools, 18);
-        }
+        choose.SetResourceReference(BackgroundProperty, Appearance.DropHighlightKey);
+        AddSpaced(dropContent, offer, 12);
         var clipboard = new StackPanel();
         AddClipboardTools(clipboard);
         if (clipboard.Children.Count > 0)
-            AddSpaced(dropContent, clipboard, 18);
+            AddSpaced(dropContent, clipboard, 8);
     }
 
     private void RenderCancelled()
@@ -72,7 +57,7 @@ public sealed partial class MainWindow
         AddSpaced(dropContent, Heading(T("Conversion cancelled", "Umwandlung abgebrochen")));
         AddSpaced(dropContent, CenterRow(
             AsyncButton(T("Retry", "Erneut versuchen"), RetryAsync, "retryConversion"),
-            ActionButton(T("Back", "Zurück"), Reset, "resetConversion")));
+            ChooseFilesButton(), ActionButton(T("Back", "Zurück"), Reset, "resetConversion")));
     }
 
     private string AssetSummary(int count) => count switch
@@ -82,128 +67,232 @@ public sealed partial class MainWindow
         _ => T($"{count} asset files", $"{count} Anhangsdateien"),
     };
 
-    private void RenderSuccess(ConversionItem result)
-    {
-        AddSpaced(dropContent, ResultMark(true));
-        AddSpaced(dropContent, Heading(T("Markdown created", "Markdown erstellt")), 19);
-        var name = new TextBox
-        {
-            Text = Path.GetFileName(result.OutputDirectory), IsReadOnly = true, BorderThickness = new Thickness(0),
-            Background = Brushes.Transparent, FontFamily = Typography.Code,
-            HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(0),
-        };
-        name.SetResourceReference(StyleProperty, "PmtOutputName");
-        AutomationProperties.SetName(name, T("Output folder", "Ausgabeordner"));
-        AddSpaced(dropContent, name, 18);
-        AddSpaced(dropContent, CenterText(AssetSummary(result.AssetCount), Appearance.SecondaryKey), 18);
-        AppendWarnings(dropContent, result.Warnings);
-        var detail = new StackPanel();
-        AddSpaced(dropContent, detail, 18);
-        RenderResultActions(detail, result);
-        var next = CenterRow(RevealButton(() => result),
-            ActionButton(T("Convert Another", "Weiteres Dokument"), Reset, "resetConversion"));
-        MainActionRow(next, large: true);
-        AddSpaced(dropContent, next, 18);
-    }
-
     private string ConversionMessage(string? error) =>
         string.IsNullOrEmpty(error) ? T("Conversion failed", "Konvertierung fehlgeschlagen") : error;
 
-    private void RenderFailure(ConversionItem failure)
+    private sealed record ResultRow(ConversionItem Item, string Name, string Status, string Type, long? SourceBytes)
     {
-        AddSpaced(dropContent, ResultMark(false));
-        var retry = CenterRow(AsyncButton(T("Retry", "Erneut versuchen"), RetryAsync, "retryConversion"));
-        if (lastRun is { Batch: false })
-            retry.Children.Add(AsyncButton(T("Choose Another Name or Destination…", "Anderen Namen oder Zielordner wählen…"),
-                ChooseAlternativeDestinationAsync, "alternativeDestination"));
-        MainActionRow(retry);
-        AddSpaced(dropContent, retry, 13);
-        AddSpaced(dropContent, Heading(T("Conversion failed", "Konvertierung fehlgeschlagen")), 18);
-        var message = new TextBox
+        public int Severity => !Item.Ok ? 2 : Item.Warnings.Length > 0 ? 1 : 0;
+        public string Size => SourceBytes switch
         {
-            Text = ConversionMessage(failure.Error), IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-            Background = Brushes.Transparent, BorderThickness = new Thickness(0), TextAlignment = TextAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 430, MaxHeight = 120,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            null => "–",
+            < 1024 => $"{SourceBytes:N0} B",
+            < 1024 * 1024 => $"{SourceBytes / 1024d:N1} KiB",
+            _ => $"{SourceBytes / (1024d * 1024):N1} MiB",
         };
-        AutomationProperties.SetName(message, T("Conversion error", "Konvertierungsfehler"));
-        message.SetResourceReference(ForegroundProperty, Appearance.SecondaryKey);
-        message.Padding = new Thickness(0);
-        message.MinHeight = 0;
-        AddSpaced(dropContent, message, 16);
-        var choose = AsyncButton(T("Choose Document…", "Dokument auswählen…"), ChooseDocumentsAsync, "chooseDocuments");
-        choose.IsDefault = true;
-        var next = CenterRow(choose, ActionButton(T("Back", "Zurück"), Reset, "resetConversion"));
-        MainActionRow(next, large: true);
-        AddSpaced(dropContent, next, 16);
     }
 
-    private void RenderBatch()
+    private void RenderResults()
     {
-        int successes = results.Count(result => result.Ok);
-        bool successful = successes == results.Length && !cancelled;
-        AddSpaced(dropContent, successful ? ResultMark(true) : Glyph("\uE7BA", 46, Appearance.WarningKey));
-        var title = cancelled
-            ? T($"Conversion cancelled · {successes} of {results.Length} converted",
-                $"Umwandlung abgebrochen · {successes} von {results.Length} umgewandelt")
-            : !successful ? T($"{successes} of {results.Length} documents converted",
-                $"{successes} von {results.Length} Dokumenten konvertiert")
-            : successes == 1 ? T("Markdown created", "Markdown erstellt")
-            : T($"{successes} documents converted", $"{successes} Dokumente konvertiert");
-        AddSpaced(dropContent, Heading(title), 19);
+        dropPanel.Visibility = Visibility.Collapsed;
+        var surface = new Grid { Margin = new Thickness(0, 4, 0, 0) };
+        surface.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        surface.RowDefinitions.Add(new RowDefinition());
+        surface.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        workspace.Children.Add(surface);
+        resultPanel = surface;
 
-        var list = new ListBox { MaxHeight = 170, MinHeight = 48, Padding = new Thickness(0),
-            BorderThickness = new Thickness(0), Background = Brushes.Transparent };
-        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
-        AutomationProperties.SetAutomationId(list, "batchResults");
-        AutomationProperties.SetName(list, T("Batch results", "Stapel-Ergebnisse"));
-        foreach (var result in results)
+        int successful = results.Count(result => result.Ok);
+        var title = Text(cancelled
+            ? T($"Conversion cancelled · {successful} of {results.Length} converted",
+                $"Umwandlung abgebrochen · {successful} von {results.Length} umgewandelt")
+            : results.Length == 1
+                ? successful == 1 ? T("Markdown created", "Markdown erstellt") : ConversionMessage(null)
+                : T($"{successful} of {results.Length} documents converted",
+                    $"{successful} von {results.Length} Dokumenten umgewandelt"), size: 15, weight: FontWeights.SemiBold);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
+        var header = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        header.Children.Add(title);
+        surface.Children.Add(header);
+
+        var rows = results.Select(item =>
         {
-            var row = new DockPanel();
-            var mark = new Viewbox { Width = 13, Height = 15, Child = ResultMark(result.Ok),
-                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 8, 0) };
-            row.Children.Add(mark);
-            var lines = new StackPanel();
-            lines.Children.Add(Text(Path.GetFileName(result.Input)));
-            var description = result.Ok
-                ? $"{Path.GetFileName(result.OutputDirectory)} · {AssetSummary(result.AssetCount)}" : ConversionMessage(result.Error);
-            var summary = Text(description, result.Ok ? Appearance.SecondaryKey : Appearance.ErrorKey);
-            summary.FontFamily = Typography.Code;
-            lines.Children.Add(summary);
-            row.Children.Add(lines);
-            var item = new ListBoxItem { Content = row, Tag = result, Padding = new Thickness(5, 5, 5, 5),
-                Margin = new Thickness(0, 0, 0, 4), HorizontalAlignment = HorizontalAlignment.Left };
-            if (!SystemParameters.HighContrast)
-                item.SetResourceReference(StyleProperty, "PmtBatchItem");
-            AutomationProperties.SetName(item, $"{Path.GetFileName(result.Input)}. {description}");
-            list.Items.Add(item);
-        }
-        AddSpaced(dropContent, list, 16);
-
-        if (successes < results.Length || cancelled)
-            AddSpaced(dropContent, CenterRow(AsyncButton(T("Retry Failed Inputs", "Fehlgeschlagene Dateien erneut versuchen"),
-                RetryAsync, "retryFailedInputs")));
-
-        var details = new StackPanel();
-        AddSpaced(dropContent, details);
-        ConversionItem? selected = null;
-        var reveal = RevealButton(() => selected);
-        var next = CenterRow(reveal, ActionButton(T("Convert More", "Weitere Dokumente"), Reset, "resetConversion"));
-        MainActionRow(next, large: true);
-        AddSpaced(dropContent, next, 18);
-        list.SelectionChanged += (_, _) =>
+            var name = item.Input.Length > 0 ? Path.GetFileName(item.Input) : T("Conversion job", "Auftrag");
+            var status = !item.Ok ? T("Error", "Fehler") : item.Warnings.Length > 0 ? T("Notice", "Hinweis") : "OK";
+            return new ResultRow(item, name, status, Path.GetExtension(item.Input).TrimStart('.').ToUpperInvariant(),
+                ReadSourceSize(item));
+        }).ToArray();
+        var view = new ListCollectionView(rows);
+        var search = Entry("", "resultSearch", T("Search by filename, type or diagnostic (Ctrl+F).",
+            "Nach Dateiname, Typ oder Diagnose suchen (Strg+F)."));
+        resultSearch = search;
+        AutomationProperties.SetName(search, T("Search results", "Ergebnisse suchen"));
+        var shown = Text("", Appearance.MutedKey, 11);
+        AutomationProperties.SetAutomationId(shown, "resultCount");
+        AutomationProperties.SetLiveSetting(shown, AutomationLiveSetting.Polite);
+        int filter = -1;
+        Action applyFilters = view.Refresh;
+        var filters = Choice("resultFilter", "-1", value =>
         {
-            selected = (list.SelectedItem as ListBoxItem)?.Tag as ConversionItem;
-            details.Children.Clear();
-            if (selected is { Ok: true } result)
-            {
-                AppendWarnings(details, result.Warnings);
-                RenderResultActions(details, result);
-            }
-            reveal.IsEnabled = selected?.Ok == true;
+            filter = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+            applyFilters();
+        }, T("Show results by conversion status.", "Ergebnisse nach ihrem Status anzeigen."),
+            ("-1", T("All", "Alle")), ("0", "OK"), ("1", T("Notices", "Hinweise")), ("2", T("Errors", "Fehler")));
+        var searchToolbar = new DockPanel { Margin = new Thickness(0, 7, 0, 0) };
+        DockPanel.SetDock(shown, Dock.Right);
+        shown.Margin = new Thickness(10, 0, 0, 0);
+        searchToolbar.Children.Add(shown);
+        DockPanel.SetDock(filters, Dock.Right);
+        filters.Margin = new Thickness(8, 0, 0, 0);
+        AutomationProperties.SetName(filters, T("Result status filter", "Ergebnisstatus filtern"));
+        searchToolbar.Children.Add(filters);
+        searchToolbar.Children.Add(PreviewAppearance.Entry(search, T("Search results", "Ergebnisse suchen")));
+        header.Children.Add(searchToolbar);
+
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5, GridUnitType.Star), MinWidth = 294 });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4, GridUnitType.Star), MinWidth = 230 });
+        Grid.SetRow(body, 1);
+        surface.Children.Add(body);
+        var list = new DataGrid
+        {
+            AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, CanUserDeleteRows = false,
+            SelectionUnit = DataGridSelectionUnit.FullRow, SelectionMode = DataGridSelectionMode.Extended,
+            HeadersVisibility = DataGridHeadersVisibility.Column, GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+            ItemsSource = view, RowHeaderWidth = 0, MinRowHeight = 28, EnableRowVirtualization = true,
         };
-        int first = Array.FindIndex(results, result => result.Ok);
-        list.SelectedIndex = first >= 0 ? first : 0;
+        AutomationProperties.SetAutomationId(list, "batchResults");
+        AutomationProperties.SetName(list, T("Conversion results", "Ergebnisse der Umwandlung"));
+        list.Columns.Add(ResultColumn(T("Name", "Name"), nameof(ResultRow.Name), new DataGridLength(1, DataGridLengthUnitType.Star)));
+        list.Columns.Add(ResultColumn(T("Status", "Status"), nameof(ResultRow.Status), 64, nameof(ResultRow.Severity)));
+        list.Columns.Add(ResultColumn(T("Type", "Typ"), nameof(ResultRow.Type), 48));
+        list.Columns.Add(ResultColumn(T("Size", "Größe"), nameof(ResultRow.Size), 75, nameof(ResultRow.SourceBytes)));
+        body.Children.Add(list);
+
+        var detail = new StackPanel { Margin = new Thickness(12, 0, 4, 0) };
+        var detailScroll = new ScrollViewer
+        {
+            Content = detail, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        Grid.SetColumn(detailScroll, 1);
+        body.Children.Add(detailScroll);
+
+        var next = CenterRow(ChooseFilesButton(),
+            ActionButton(T("Convert Another", "Weiteres Dokument"), Reset, "resetConversion"));
+        if (lastRun is { Batch: true } && (successful < results.Length || cancelled))
+            next.Children.Add(AsyncButton(T("Retry All Failures", "Alle Fehler erneut versuchen"), RetryAsync, "retryFailedInputs"));
+        next.Margin = new Thickness(0, 8, 0, 0);
+        MainActionRow(next, large: true);
+        Grid.SetRow(next, 2);
+        surface.Children.Add(next);
+
+        void RefreshDetail()
+        {
+            var selected = list.SelectedItems.Cast<ResultRow>().ToArray();
+            detail.Children.Clear();
+            if (selected is [var row])
+                RenderResultDetail(detail, row);
+            else if (selected.Length > 1)
+            {
+                AddSpaced(detail, Text(T($"{selected.Length} results selected", $"{selected.Length} Ergebnisse ausgewählt"),
+                    weight: FontWeights.SemiBold));
+                var failures = selected.Where(row => !row.Item.Ok).Select(row => row.Item).ToArray();
+                if (failures.Length > 0)
+                    AddSpaced(detail, AsyncButton(T("Retry Selected Failures", "Ausgewählte Fehler erneut versuchen"),
+                        () => RetryResultsAsync(failures), "retrySelectedResults"));
+            }
+            else
+                AddSpaced(detail, Text(T("Select a result to see its details.", "Wähle ein Ergebnis, um Details zu sehen."), Appearance.SecondaryKey));
+            Announce(shown, $"{view.Count} / {rows.Length}");
+        }
+
+        view.Filter = value =>
+        {
+            var row = (ResultRow)value;
+            string query = search.Text.Trim();
+            return (filter < 0 || row.Severity == filter) && (query.Length == 0
+                || new[] { row.Name, row.Type, row.Item.Error ?? "" }.Concat(row.Item.Warnings)
+                    .Any(text => text.Contains(query, StringComparison.CurrentCultureIgnoreCase)));
+        };
+        ((System.Collections.Specialized.INotifyCollectionChanged)view).CollectionChanged += (_, _) => RefreshDetail();
+        applyFilters = () =>
+        {
+            view.Refresh();
+            if (list.SelectedItems.Count == 0 && view.Count > 0)
+                list.SelectedIndex = 0;
+        };
+        search.TextChanged += (_, _) => applyFilters();
+        list.SelectionChanged += (_, _) => RefreshDetail();
+        list.SelectedItem = rows.FirstOrDefault(row => row.Item.Ok) ?? rows[0];
+        RefreshDetail();
+        list.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && list.SelectedItems.Count == 1
+                && list.SelectedItem is ResultRow { Item: { Ok: true, MarkdownFile: { } path } } row)
+            {
+                e.Handled = true;
+                ShowPreview(row.Item, path, false);
+            }
+        };
+    }
+
+    private static long? ReadSourceSize(ConversionItem result)
+    {
+        // Die geprüfte Quellidentität enthält Größe und Hash, wenn die
+        // Quellzuordnung für die Umwandlung eingeschaltet war.
+        var size = result.Json.Field("sourceIdentity").Field("byteCount");
+        if (size.ValueKind == System.Text.Json.JsonValueKind.Number && size.TryGetInt64(out long bytes))
+            return bytes;
+        try { return result.Input.Length > 0 ? new FileInfo(result.Input).Length : null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static DataGridTextColumn ResultColumn(string header, string binding, DataGridLength width, string? sort = null)
+    {
+        var style = new Style(typeof(TextBlock));
+        style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
+        style.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
+        return new DataGridTextColumn
+        {
+            Header = header, Binding = new Binding(binding), Width = width,
+            SortMemberPath = sort ?? binding, ElementStyle = style,
+        };
+    }
+
+    private void RenderResultDetail(StackPanel detail, ResultRow row)
+    {
+        var result = row.Item;
+        var name = Text(row.Name, size: 14, weight: FontWeights.SemiBold);
+        name.ToolTip = result.Input;
+        AddSpaced(detail, name);
+        if (result.Ok)
+        {
+            var destination = Text(result.OutputDirectory!, Appearance.SecondaryKey, 12);
+            destination.ToolTip = result.OutputDirectory;
+            AddSpaced(detail, destination, 5);
+            AddSpaced(detail, Text(AssetSummary(result.AssetCount), Appearance.SecondaryKey, 12), 4);
+            AppendWarnings(detail, result.Warnings);
+            AddSpaced(detail, RevealButton(() => result), 8);
+            RenderResultActions(detail, result);
+            return;
+        }
+
+        var error = new TextBox
+        {
+            Text = ConversionMessage(result.Error), IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+        };
+        error.SetResourceReference(ForegroundProperty, Appearance.ErrorKey);
+        AutomationProperties.SetName(error, T("Conversion error", "Konvertierungsfehler"));
+        AddSpaced(detail, error, 6);
+        var recovery = new WrapPanel();
+        string? hint = result.Json.String("recovery");
+        if (hint == "destination" && result.Input.Length != 0)
+            recovery.Children.Add(AsyncButton(T("Choose Another Output…", "Anderes Ziel wählen…"),
+                () => ChooseAlternativeDestinationAsync(result), "alternativeDestination"));
+        if (hint == "source")
+            recovery.Children.Add(AsyncButton(T("Choose a Source…", "Quelldatei auswählen…"),
+                ChooseDocumentsAsync, "chooseReplacementSource"));
+        if (hint == "pandoc")
+            recovery.Children.Add(AsyncButton(T("Check Tools…", "Werkzeuge prüfen…"), ShowToolsAsync, "checkResultTools"));
+        recovery.Children.Add(AsyncButton(T("Retry", "Erneut versuchen"), () => RetryResultsAsync([result]), "retryConversion"));
+        foreach (var button in recovery.Children.OfType<Button>())
+            button.Margin = new Thickness(0, 4, 5, 0);
+        AddSpaced(detail, recovery, 6);
     }
 
     private void RenderResultActions(StackPanel panel, ConversionItem result)
@@ -378,7 +467,6 @@ public sealed partial class MainWindow
             if (result()?.OutputDirectory is { } folder)
                 ShellOpen(folder);
         }, "revealResult");
-        button.IsDefault = true;
         return button;
     }
 
@@ -414,35 +502,50 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task RetryAsync()
+    private Task RetryAsync() => RetryResultsAsync(results.Where(item => !item.Ok).ToArray());
+
+    private async Task RetryResultsAsync(ConversionItem[] failures)
     {
         if (!CanOpen || lastRun is not { } job)
             return;
         var updated = job with { Options = Options with { }, Profile = selectedProfile };
+        if (!ValidateJob(updated))
+            return;
         if (!job.Batch)
         {
             await RunConversionAsync(updated);
             return;
         }
-        var paths = results.Where(item => !item.Ok && item.Input.Length > 0)
+
+        var paths = failures.Where(item => item.Input.Length > 0)
             .Select(item => item.Input).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var retained = results.Where(item => !failures.Contains(item)).ToArray();
         await RunConversionAsync(updated, paths.Length == 0 ? null : paths,
-            paths.Length == 0 ? null : results.Where(item => item.Ok).ToArray());
+            paths.Length == 0 ? null : retained);
     }
 
-    private async Task ChooseAlternativeDestinationAsync()
+    private async Task ChooseAlternativeDestinationAsync(ConversionItem failed)
     {
-        if (lastRun is not { Batch: false } job || !CanOpen)
+        if (lastRun is not { } job || !CanOpen)
             return;
         var picker = new OpenFolderDialog { Title = T("Choose an Output Location", "Ausgabeort auswählen") };
         if (picker.ShowDialog(this) != true)
             return;
         string? name = AskText(T("Output Folder Name", "Name des Ausgabeordners"),
-            T("Name of the new folder", "Name des neuen Ordners"), OutputName(job.Inputs[0], Options.Textbundle),
+            T("Name of the new folder", "Name des neuen Ordners"), OutputName(failed.Input, Options.Textbundle),
             value => value.Length > 0 && value is not ("." or "..") && value == value.TrimEnd(' ', '.')
                 && value.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
-        if (name != null)
-            await ConvertAsync(job.Inputs, job.Selection, Path.Combine(picker.FolderName, name), job.ImportCompleteDocument);
+        if (name == null)
+            return;
+        var alternate = job with
+        {
+            Inputs = [failed.Input], Batch = false, Options = Options with { }, Profile = selectedProfile,
+            ExactOutput = Path.Combine(picker.FolderName, name),
+        };
+        if (!ValidateJob(alternate))
+            return;
+        await RunConversionAsync(alternate, retained: results.Where(item => !ReferenceEquals(item, failed)).ToArray(),
+            resultJob: job.Batch ? job : null, replacedResult: failed);
     }
 
     private void Reset()
@@ -452,7 +555,9 @@ public sealed partial class MainWindow
         cancelled = false;
         openRejection = null;
         RenderState();
-        if (root.Children[0] is ScrollViewer viewport)
-            viewport.ScrollToTop();
+        var chooser = dropContent.Children.OfType<WrapPanel>()
+            .SelectMany(row => row.Children.OfType<Button>())
+            .FirstOrDefault(button => AutomationProperties.GetAutomationId(button) == "chooseDocuments");
+        chooser?.Focus();
     }
 }

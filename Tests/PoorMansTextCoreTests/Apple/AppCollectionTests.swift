@@ -48,7 +48,7 @@ final class AppCollectionTests: XCTestCase {
             for index in [2, 1, 3] {
                 model.selectCollectionDocument(index)
                 XCTAssertEqual(model.selectedOutput?.markdownFile, result.documents[index - 1].markdownFile)
-                model.copyMarkdown(to: board)
+                await model.copyMarkdown(to: board)
                 XCTAssertEqual(board.string(forType: .string)?.components(separatedBy: "APP_MESSAGE_").count, 2)
                 XCTAssertTrue(board.string(forType: .string)?.contains("APP_MESSAGE_\(index)") == true)
                 model.loadPreview()
@@ -60,7 +60,7 @@ final class AppCollectionTests: XCTestCase {
             model.selectCollectionDocument(nil)
             XCTAssertNil(model.preview)
             XCTAssertEqual(model.selectedOutput?.markdownFile, result.markdownFile)
-            model.copyMarkdown(to: board)
+            await model.copyMarkdown(to: board)
             XCTAssertEqual(board.string(forType: .string)?.components(separatedBy: "Duplicate title").count, 4)
             model.selectCollectionDocument(999)
             XCTAssertNil(model.selectedDocumentIndex)

@@ -79,7 +79,8 @@ enum WindowsOCR {
     }
 
     static func recognize(
-        _ url: URL, raster: WindowsMediaBackend.Raster, using configuration: Configuration, method: OCRMethod
+        _ url: URL, raster: WindowsMediaBackend.Raster, using configuration: Configuration, method: OCRMethod,
+        captureWords: Bool = false
     ) throws -> Recognition {
         try OCRConcurrencyGate.shared.withPermit {
             let models = WindowsMediaBackend.toolsDirectory.appendingPathComponent(
@@ -97,7 +98,8 @@ enum WindowsOCR {
                     throw WindowsMediaBackend.InvalidMedia(reason: "local Tesseract OCR failed")
                 }
                 let standard = try TesseractOCR.parseTSV(
-                    result.standardOutput, width: raster.width, height: raster.height)
+                    result.standardOutput, width: raster.width, height: raster.height,
+                    captureWords: captureWords)
                 let structured: StructuredOCRPage?
                 if method == .structured {
                     // Konfidenzhinweise sind Teil der sichtbaren Standardausgabe.

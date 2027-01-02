@@ -35,7 +35,7 @@ actual_tag="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
 
 root_app="$project_root/Poor Man's Text.app"
 installed_app="/Applications/Poor Man's Text.app"
-dmg="$project_root/Poor-Mans-Text-$version.dmg"
+dmg="$project_root/dist/Poor-Mans-Text-$version.dmg"
 checksum="$dmg.sha256"
 for artifact in "$root_app" "$installed_app" "$dmg" "$checksum"; do
     [ -e "$artifact" ] || { echo "Release-Artefakt fehlt: $artifact" >&2; exit 66; }
@@ -54,6 +54,7 @@ source_version="$(sed -n 's/.*static let version = "\([^"]*\)".*/\1/p' \
 # CodeDirectory-Hashes und dieser Vergleich scheitert zu Recht. Ein vollständiges
 # Release entsteht deshalb mit `./install.sh --with-dmg`.
 source "$script_directory/code_directory_hash.sh"
+source "$script_directory/verify_checksum.sh"
 
 root_app_hash="$(code_directory_hash "$root_app")"
 root_cli_hash="$(code_directory_hash "$root_app/Contents/Resources/poormans-text")"
@@ -88,19 +89,7 @@ for app in "$root_app" "$installed_app"; do
     }
 done
 
-checksum_hash="$(awk 'NR == 1 { print $1 }' "$checksum")"
-checksum_name="$(awk 'NR == 1 { print $2 }' "$checksum")"
-checksum_lines="$(awk 'END { print NR }' "$checksum")"
-if [[ ! "$checksum_hash" =~ ^[[:xdigit:]]{64}$ ]] \
-   || [ "$checksum_name" != "$(basename "$dmg")" ] \
-   || [ "$checksum_lines" != "1" ]; then
-    echo "Die SHA-256-Datei benennt nicht exakt das erwartete DMG." >&2
-    exit 65
-fi
-(
-    cd "$project_root"
-    shasum -a 256 -c "$(basename "$checksum")"
-)
+verify_dmg_checksum "$dmg" "$checksum"
 "$script_directory/verify_dmg.sh" "$dmg" --notarized --matches-app "$root_app"
 
 cli="$(command -v poormans-text 2>/dev/null || true)"

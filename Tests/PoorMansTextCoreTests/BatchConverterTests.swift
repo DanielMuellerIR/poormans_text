@@ -65,6 +65,7 @@ final class BatchConverterTests: XCTestCase {
         let outside = try source("outside")
         for requests in [
             [ConversionRequest(inputURL: outside, destination: .directory(package.appendingPathComponent("new/output"))), ConversionRequest(inputURL: package)],
+            [ConversionRequest(inputURL: outside, destination: .directory(package.appendingPathComponent("\u{0301}neu/Ergebnis"))), ConversionRequest(inputURL: package)],
             [ConversionRequest(inputURL: inside), ConversionRequest(inputURL: package)]
         ] {
             let state = Activity()
@@ -77,6 +78,50 @@ final class BatchConverterTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: inside), Data("inside".utf8))
         }
     }
+    func testExistingHardLinkToSourceCannotBecomeTheOutput() throws {
+        let input = try source("hard-link-source")
+        let linked = root.appendingPathComponent("hard-link-result")
+        try FileManager.default.linkItem(at: input, to: linked)
+        let bytes = try Data(contentsOf: input)
+        let request = ConversionRequest(inputURL: input, destination: .directory(linked))
+        let plan = try BatchPreflight([request], inspect: false)
+        XCTAssertEqual(plan.entries.map(\.conflict), [true])
+
+        let converter = BatchConverter(
+            converter: DocumentConverter(adapters: [BatchTestAdapter { _ in
+                XCTFail("An existing link must block conversion before the adapter starts")
+            }]))
+        let result = try XCTUnwrap(try converter.convert([request]).first)
+        XCTAssertThrowsError(try result.outcome.get()) { error in
+            guard case ConversionError.outputAlreadyExists = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertEqual(try Data(contentsOf: input), bytes)
+        XCTAssertEqual(try Data(contentsOf: linked), bytes)
+    }
+
+    #if os(macOS)
+    func testSourcePackageProtectionFollowsCaseAndCanonicalUnicodeAliases() throws {
+        let package = root.appendingPathComponent("Café.rtfd")
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+        let content = package.appendingPathComponent("inside.batch")
+        try Data("inside".utf8).write(to: content)
+        let original = try source("outside")
+        let aliases = ["Cafe\u{0301}.rtfd", "CAFÉ.rtfd"].map { root.appendingPathComponent($0) }
+        for alias in aliases where FileManager.default.fileExists(atPath: alias.path) {
+            let output = alias.appendingPathComponent("\u{0301}child/output")
+            let requests = [
+                ConversionRequest(inputURL: original, destination: .directory(output)),
+                ConversionRequest(inputURL: package)
+            ]
+            XCTAssertThrowsError(try BatchPreflight(requests, inspect: false)) { error in
+                guard case ConversionError.outputInsideInput = error else { return XCTFail("\(error)") }
+            }
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: package.path), ["inside.batch"])
+        XCTAssertEqual(try Data(contentsOf: content), Data("inside".utf8))
+    }
+    #endif
+
     func testCancellationRetainsCommittedResultAndCleansRunningAndUnstartedInputs() throws {
         let inputs = try ["first", "running", "waiting"].map(source)
         let cancellation = ConversionCancellationToken()
@@ -104,6 +149,52 @@ final class BatchConverterTests: XCTestCase {
         }
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".poormans-text-") })
     }
+    func testPauseBetweenDocumentsRetainsFinishedOutputAndRespondsToResumeOrCancel() throws {
+        for cancel in [false, true] {
+            let inputs = try (1...3).map { try source("pause-\(cancel)-\($0)") }
+            let token = ConversionCancellationToken()
+            let beganNext = DispatchSemaphore(value: 0)
+            let paused = DispatchSemaphore(value: 0)
+            let done = DispatchSemaphore(value: 0)
+            let events = EventLog()
+            let converter = BatchConverter(converter: DocumentConverter(adapters: [BatchTestAdapter { context in
+                if context.inputURL == inputs[0] { token.setBatchPaused(true) }
+                else { beganNext.signal() }
+            }]))
+            DispatchQueue.global().async {
+                defer { done.signal() }
+                do {
+                    _ = try converter.convert(
+                        inputs.map { ConversionRequest(inputURL: $0) },
+                        jobs: 1, cancellation: token,
+                        progress: { event in
+                            events.append(event)
+                            if event.index == 0 && event.result != nil { paused.signal() }
+                        })
+                } catch { XCTFail("Unexpected batch error: \(error)") }
+            }
+            defer { token.cancel(); token.setBatchPaused(false) }
+            XCTAssertEqual(paused.wait(timeout: .now() + 5), .success)
+            XCTAssertEqual(beganNext.wait(timeout: .now() + 0.1), .timedOut)
+            let first = try XCTUnwrap(events.all.compactMap(\.result).first).outcome.get()
+            XCTAssertEqual(try Data(contentsOf: first.markdownFile), Data(inputs[0].lastPathComponent.utf8))
+            if cancel { token.cancel() } else { token.setBatchPaused(false) }
+            XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
+            let items = events.all.compactMap(\.result)
+            XCTAssertEqual(items.count, inputs.count)
+            for item in items.dropFirst() {
+                if cancel {
+                    XCTAssertThrowsError(try item.outcome.get()) { error in
+                        guard case ConversionError.cancelled = error else { return XCTFail("\(error)") }
+                    }
+                } else {
+                    let result = try item.outcome.get()
+                    XCTAssertEqual(try Data(contentsOf: result.markdownFile), Data(item.inputURL.lastPathComponent.utf8))
+                }
+            }
+        }
+    }
+
     func testOCRGateSerializesVisionWorkAndCancelsWaitersWithoutEntering() throws {
         let gate = OCRConcurrencyGate()
         let state = Activity()
@@ -156,6 +247,24 @@ final class BatchConverterTests: XCTestCase {
         XCTAssertThrowsError(try results[1].outcome.get()) { error in
             guard case ConversionError.unsupportedInput = error else { return XCTFail("\(error)") }
         }
+    }
+
+    func testPreflightDoesNotOfferNestedOrOccupiedAlternatives() throws {
+        let first = try source("outside"), second = try source("inside"), third = try source("sibling")
+        let folder = root.appendingPathComponent("A-markdown")
+        let occupied = root.appendingPathComponent("B-markdown")
+        try FileManager.default.createDirectory(at: occupied, withIntermediateDirectories: false)
+        let nested = root.appendingPathComponent("B-2-markdown/child-markdown")
+        let plan = try BatchPreflight([
+            ConversionRequest(inputURL: first, destination: .directory(folder)),
+            ConversionRequest(inputURL: second, destination: .directory(folder.appendingPathComponent("\u{0301}sub-markdown"))),
+            ConversionRequest(inputURL: third, destination: .directory(occupied)),
+            ConversionRequest(inputURL: try source("fourth"), destination: .directory(nested)),
+        ], inspect: false)
+        XCTAssertEqual(plan.entries.map(\.conflict), [false, true, true, false])
+        XCTAssertNil(plan.entries[1].alternative)
+        XCTAssertEqual(plan.entries[2].alternative?.lastPathComponent, "B-3-markdown")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
     func testNestedOutputsConflictAndCaseOnlyNamesFollowPlatformRules() throws {

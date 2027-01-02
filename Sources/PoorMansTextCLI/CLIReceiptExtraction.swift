@@ -5,6 +5,7 @@ private let receiptUsage =
     germanCLI
     ? """
     Aufruf: poormans-text extract --mask DATEI [--output-dir ORDNER] [--format json] EINGABE [EINGABE ...]
+            poormans-text extract --mask DATEI --format csv --output DATEI.csv EINGABE [EINGABE ...]
 
     Belegfelder mit einer lokalen Maske auslesen. Ohne --output-dir liegen die
     Ergebnisse neben jeder Eingabe. Die JSON-Zusammenfassung erscheint auf der
@@ -15,6 +16,7 @@ private let receiptUsage =
     """
     : """
     Usage: poormans-text extract --mask FILE [--output-dir DIRECTORY] [--format json] INPUT [INPUT ...]
+           poormans-text extract --mask FILE --format csv --output FILE.csv INPUT [INPUT ...]
 
     Extract receipt fields using a local mask. Results are saved next to each
     input unless --output-dir specifies a destination.
@@ -28,11 +30,14 @@ private struct ReceiptCLIArguments {
     let maskURL: URL
     let outputDirectory: URL?
     let inputs: [URL]
+    let csvOutput: URL?
 
     init(_ arguments: ArraySlice<String>) throws {
         var maskURL: URL?
         var outputDirectory: URL?
         var inputs: [URL] = []
+        var output: URL?
+        var csv = false
         var optionsEnded = false
         var specifiedOptions = Set<String>()
         var remaining = arguments
@@ -48,7 +53,7 @@ private struct ReceiptCLIArguments {
             }
             let parts = argument.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             let option = String(parts[0])
-            guard ["--mask", "--output-dir", "--format"].contains(option) else {
+            guard ["--mask", "--output-dir", "--format", "--output"].contains(option) else {
                 throw CLIArgumentError.unknownOption(option)
             }
             guard specifiedOptions.insert(option).inserted else {
@@ -62,14 +67,25 @@ private struct ReceiptCLIArguments {
                 maskURL = try fileURL(value, option: option)
             case "--output-dir":
                 outputDirectory = try fileURL(value, option: option)
+            case "--output":
+                output = try fileURL(value, option: option)
             default:
-                guard value == "json" else {
-                    throw CLIArgumentError.invalidConversionOption("--format requires json")
+                guard value == "json" || value == "csv" else {
+                    throw CLIArgumentError.invalidConversionOption("--format requires json or csv")
                 }
+                csv = value == "csv"
             }
         }
         guard let maskURL else { throw CLIArgumentError.missingValue("--mask") }
         guard !inputs.isEmpty else { throw CLIArgumentError.missingValue("INPUT") }
+        if csv {
+            guard output != nil, outputDirectory == nil else {
+                throw CLIArgumentError.invalidConversionOption("--format csv requires --output FILE.csv")
+            }
+        } else if output != nil {
+            throw CLIArgumentError.invalidConversionOption("--output requires --format csv")
+        }
+        self.csvOutput = output
         self.maskURL = maskURL
         self.outputDirectory = outputDirectory
         self.inputs = inputs
@@ -96,12 +112,7 @@ func runReceiptExtraction(_ arguments: ArraySlice<String>, cancellation: Convers
     try cancellation.checkCancellation()
     let options = try ReceiptCLIArguments(arguments)
     let mask = try ReceiptMask.load(from: options.maskURL)
-    let summary = try ReceiptBatch.run(
-        inputs: options.inputs,
-        mask: mask,
-        outputDirectory: options.outputDirectory,
-        cancellation: cancellation
-    ) { completed, total, item in
+    let progress: @Sendable (Int, Int, ReceiptBatchItem) -> Void = { completed, total, item in
         let status: String
         switch item.status {
         case .success: status = "extracted"
@@ -111,6 +122,16 @@ func runReceiptExtraction(_ arguments: ArraySlice<String>, cancellation: Convers
         }
         let diagnostic = item.diagnostic.map { " — \($0)" } ?? ""
         writeDiagnostic("[\(completed)/\(total)] \(item.source): \(status)\(diagnostic)\n")
+    }
+    let summary: ReceiptBatchSummary
+    if let output = options.csvOutput {
+        summary = try ReceiptBatch.runCSV(
+            inputs: options.inputs, mask: mask, output: output, cancellation: cancellation, progress: progress
+        )
+    } else {
+        summary = try ReceiptBatch.run(
+            inputs: options.inputs, mask: mask, outputDirectory: options.outputDirectory,
+            cancellation: cancellation, progress: progress)
     }
     try writeJSON(summary)
     if summary.cancelled { return CLIExitCode.cancelled.rawValue }

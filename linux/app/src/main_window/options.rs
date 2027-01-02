@@ -1,12 +1,13 @@
 use super::{
     dialogs::{dialog_error, reject_remote, ticket_current},
-    widgets::{label, row},
+    widgets::{bounded_dropdown, label, row},
 };
 use crate::{
     Shared, View,
     model::{FlagOption, Options, ValueOption, tr},
 };
-use gtk::{gio, prelude::*};
+use gtk::{gio, glib, prelude::*};
+use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Default)]
 pub(crate) struct Controls {
@@ -28,6 +29,15 @@ impl Choice {
         };
         self.widget.set_selected(index as u32);
         true
+    }
+
+    pub(crate) fn display(&self, id: &str) -> Option<String> {
+        let index = self.ids.iter().position(|known| *known == id)?;
+        self.widget
+            .model()?
+            .item(index as u32)
+            .and_downcast::<gtk::StringObject>()
+            .map(|item| item.string().to_string())
     }
 
     pub(crate) fn selected(&self) -> Option<&'static str> {
@@ -133,26 +143,178 @@ impl Controls {
     }
 }
 
+pub(crate) struct OptionsWindow {
+    parent: glib::WeakRef<gtk::ApplicationWindow>,
+    content: gtk::Box,
+    window: RefCell<Option<gtk::Window>>,
+}
+
+impl OptionsWindow {
+    pub(super) fn present(self: &Rc<Self>) {
+        let existing = self.window.borrow().clone();
+        if let Some(window) = existing {
+            window.present();
+            return;
+        }
+        let Some(parent) = self.parent.upgrade() else {
+            return;
+        };
+        let window = gtk::Window::builder()
+            .transient_for(&parent)
+            .application(&parent.application().expect("application window"))
+            .title(tr("Konvertierungsoptionen", "Conversion options"))
+            .default_width(690)
+            .default_height(470)
+            .child(&self.content)
+            .build();
+        let options = Rc::downgrade(self);
+        window.connect_close_request(move |_| {
+            if let Some(options) = options.upgrade() {
+                options.close();
+            }
+            glib::Propagation::Stop
+        });
+        self.window.replace(Some(window.clone()));
+        window.present();
+    }
+
+    pub(super) fn close(&self) {
+        if let Some(window) = self.window.take() {
+            // GTK 4.14 kann verborgene Fenster bei veralteten AT-SPI-Indizes
+            // ansprechen. Nur die Bedienelemente zwischen Öffnungen behalten.
+            window.set_visible(false);
+            window.set_child(gtk::Widget::NONE);
+            window.destroy();
+        }
+    }
+}
+
 pub(super) struct OptionsSection {
     pub tabs: gtk::Notebook,
+    pub window: Rc<OptionsWindow>,
+    pub setup: gtk::Box,
+    pub profile_row: gtk::Box,
     pub controls: Controls,
     pub destination: gtk::Entry,
     pub pandoc_entry: gtk::Entry,
     pub inspect: gtk::Button,
     pub inspect_kind: gtk::DropDown,
-    choose_destination: gtk::Button,
+    pub choose_destination: gtk::Button,
 }
 
-pub(super) fn build(outer: &gtk::Box) -> OptionsSection {
+pub(super) fn build(
+    outer: &gtk::Box,
+    parent: &gtk::ApplicationWindow,
+    catalog: &gtk::Button,
+) -> OptionsSection {
     let tabs = gtk::Notebook::new();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    tabs.set_vexpand(true);
+    content.append(&tabs);
+    let restore = gtk::Button::with_label(tr(
+        "Standardeinstellungen wiederherstellen",
+        "Restore default settings",
+    ));
+    restore.set_tooltip_text(Some(tr(
+        "Setzt die manuellen Konvertierungsoptionen auf ihre Ausgangswerte zurück.",
+        "Resets the manual conversion options to their defaults.",
+    )));
+    restore.set_halign(gtk::Align::End);
+    restore.set_margin_end(12);
+    restore.set_margin_bottom(12);
+    content.append(&restore);
+    let options = Rc::new(OptionsWindow {
+        parent: parent.downgrade(),
+        content,
+        window: RefCell::new(None),
+    });
     let mut controls = Controls::default();
-    let (destination, choose_destination) = output_page(&tabs, &mut controls);
+    output_page(&tabs, &mut controls);
     ocr_page(&tabs, &mut controls);
     let (inspect, inspect_kind) = selection_page(&tabs, &mut controls);
-    let pandoc_entry = execution_page(&tabs, &mut controls);
-    outer.append(&tabs);
+    let pandoc_entry = execution_page(&tabs, &mut controls, catalog);
+
+    let setup = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let destination = gtk::Entry::builder()
+        .placeholder_text(tr("Neben der Quelle", "Beside the source"))
+        .hexpand(true)
+        .width_chars(14)
+        .build();
+    destination.set_tooltip_text(Some(tr(
+        "Pfad zu einem neuen Ausgabeordner. Leer speichert die Ausgabe neben der jeweiligen Quelle.",
+        "Path to a new output folder. Leave empty to save output beside each source.",
+    )));
+    let choose_destination = gtk::Button::with_label(tr("Ziel wählen…", "Choose target…"));
+    choose_destination.set_tooltip_text(Some(tr(
+        "Öffnet den Dialog zur Wahl des neuen Ausgabeordners.",
+        "Opens the dialog to choose a new output folder.",
+    )));
+    let target_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let target_label = label(tr("Ziel", "Target"));
+    target_label.set_width_chars(9);
+    target_label.set_mnemonic_widget(Some(&destination));
+    target_row.append(&target_label);
+    target_row.append(&destination);
+    target_row.append(&choose_destination);
+    setup.append(&target_row);
+
+    let profile_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let format_label = label(tr("Ausgabe", "Output"));
+    format_label.set_width_chars(9);
+    let output_format =
+        gtk::DropDown::from_strings(&[tr("Markdown-Ordner", "Markdown folder"), "TextBundle"]);
+    bounded_dropdown(&output_format);
+    format_label.set_mnemonic_widget(Some(&output_format));
+    profile_row.append(&format_label);
+    profile_row.append(&output_format);
+    let bundle = gtk::CheckButton::new();
+    controls.register_flag(FlagOption::TextBundle, bundle.clone());
+    output_format.set_tooltip_text(Some(tr(
+        "Ein TextBundle enthält Markdown und Bilder in einem .textbundle-Ordner.",
+        "A TextBundle contains Markdown and images in a .textbundle folder.",
+    )));
+    output_format
+        .connect_selected_notify(move |selector| bundle.set_active(selector.selected() == 1));
+    let bundle = controls.flag(FlagOption::TextBundle);
+    bundle
+        .bind_property("sensitive", &output_format, "sensitive")
+        .sync_create()
+        .build();
+    bundle.connect_toggled(move |check| output_format.set_selected(check.is_active().into()));
+    restore.connect_clicked({
+        let controls = controls.clone();
+        move |_| {
+            for (_, entry) in &controls.values {
+                entry.set_text("");
+            }
+            for (_, choice) in &controls.choices {
+                choice.widget.set_selected(0);
+            }
+            for (key, check) in &controls.flags {
+                check.set_active(*key == FlagOption::SourceMap);
+            }
+        }
+    });
+    setup.append(&profile_row);
+    let show_options = gtk::Button::with_label(tr("Optionen…", "Options…"));
+    show_options.set_tooltip_text(Some(tr(
+        "Einstellungen für Ausgabe, PDFs, Bilder, Dokumente und Werkzeuge öffnen.",
+        "Open settings for output, PDFs, images, documents and tools.",
+    )));
+    target_row.append(&show_options);
+    let options_weak = Rc::downgrade(&options);
+    show_options.connect_clicked(move |_| {
+        if let Some(options) = options_weak.upgrade() {
+            options.present();
+        }
+    });
+    outer.append(&setup);
+
     OptionsSection {
         tabs,
+        window: options,
+        setup,
+        profile_row,
         controls,
         destination,
         pandoc_entry,
@@ -162,29 +324,8 @@ pub(super) fn build(outer: &gtk::Box) -> OptionsSection {
     }
 }
 
-fn output_page(notebook: &gtk::Notebook, controls: &mut Controls) -> (gtk::Entry, gtk::Button) {
+fn output_page(notebook: &gtk::Notebook, controls: &mut Controls) {
     let output = page(notebook, tr("Ausgabe", "Output"));
-    let destination = gtk::Entry::builder()
-        .placeholder_text(tr(
-            "Leer: neben jeder Quelle; sonst neuer Ausgabeordner",
-            "Empty: beside each source; otherwise a new output folder",
-        ))
-        .build();
-    destination.set_tooltip_text(Some(tr(
-        "Pfad zu einem neuen Ausgabeordner. Leer speichert das Ergebnis neben der jeweiligen Quelle.",
-        "Path to a new output folder. Leave empty to save the result beside each source.",
-    )));
-    let destination_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    destination.set_hexpand(true);
-    destination_row.append(&destination);
-    let choose_destination = gtk::Button::with_label(tr("Ziel wählen…", "Choose target…"));
-    choose_destination.set_tooltip_text(Some(tr(
-        "Öffnet den Dialog zur Wahl des neuen Ausgabeordners.",
-        "Opens the dialog for choosing the new output folder.",
-    )));
-    destination_row.append(&choose_destination);
-    output.append(&destination_row);
-    output.append(&label(tr("Vorhandene Ergebnisordner werden niemals überschrieben. Bei mehreren Quellen dient das Ziel als neuer Sammelordner.","Existing result folders are never overwritten. For multiple sources the target is a new parent folder.")));
     choice(
         &output,
         tr("Tabellen", "Tables"),
@@ -207,21 +348,15 @@ fn output_page(notebook: &gtk::Notebook, controls: &mut Controls) -> (gtk::Entry
     output.append(&output_flags);
     for (name, key, default, help) in [
         (
-            tr("YAML-Metadaten", "YAML frontmatter"),
+            tr(
+                "Titel, Autor und Datum voranstellen (YAML)",
+                "Add title, author and date at the top (YAML)",
+            ),
             FlagOption::Frontmatter,
             false,
             tr(
                 "Schreibt Angaben aus der Quelle, etwa Titel, Autor oder Datum, in einen Block am Anfang der Markdown-Datei. Die Zeile --- öffnet und schließt den Block. Programme können diese Angaben getrennt vom Text lesen.",
                 "Writes details such as the title, author or date in a block at the top of the Markdown file. A line of three dashes (---) opens and closes the block. Other tools can read these details separately from the text.",
-            ),
-        ),
-        (
-            "TextBundle",
-            FlagOption::TextBundle,
-            false,
-            tr(
-                "Verpackt Markdown und Bilder gemeinsam in einem .textbundle-Ordner für Programme wie iA Writer.",
-                "Packages Markdown and images in one .textbundle folder for apps such as iA Writer.",
             ),
         ),
         (
@@ -249,7 +384,6 @@ fn output_page(notebook: &gtk::Notebook, controls: &mut Controls) -> (gtk::Entry
         output_flags.append(&checkbox);
         controls.register_flag(key, checkbox);
     }
-    (destination, choose_destination)
 }
 
 fn ocr_page(notebook: &gtk::Notebook, controls: &mut Controls) {
@@ -371,7 +505,7 @@ fn selection_page(
     notebook: &gtk::Notebook,
     controls: &mut Controls,
 ) -> (gtk::Button, gtk::DropDown) {
-    let selection = page(notebook, tr("Inhaltsauswahl", "Content selection"));
+    let selection = page(notebook, tr("Office & EPUB", "Office & EPUB"));
     entry(
         &selection,
         tr("EPUB-Kapitel", "EPUB chapters"),
@@ -447,32 +581,33 @@ fn selection_page(
         tr("Blätter", "Sheets"),
         tr("Folien", "Slides"),
         tr("Kapitel", "Chapters"),
+        tr("PDF-Seiten", "PDF pages"),
     ]);
     inspect_kind.set_tooltip_text(Some(tr(
-        "Wählt die Art der Einträge, deren Namen und Nummern angezeigt werden sollen.",
-        "Chooses the type of items whose names and numbers will be listed.",
+        "Wählt den Teil des Dokuments, den die App zur Auswahl anzeigt.",
+        "Chooses which part of the document to show for selection.",
     )));
     let inspect = gtk::Button::with_label(tr("Erste Quelle untersuchen", "Inspect first source"));
-    inspect.set_tooltip_text(Some(tr(
-        "Zeigt Namen und Nummern für Tabellenblätter, Folien oder Kapitel der ersten Quelle an.",
-        "Lists sheet, slide or chapter names and numbers in the first source.",
-    )));
     inspect_row.append(&inspect_kind);
     inspect_row.append(&inspect);
     selection.append(&inspect_row);
     (inspect, inspect_kind)
 }
 
-fn execution_page(notebook: &gtk::Notebook, controls: &mut Controls) -> gtk::Entry {
-    let advanced = page(notebook, tr("Ausführung", "Execution"));
+fn execution_page(
+    notebook: &gtk::Notebook,
+    controls: &mut Controls,
+    catalog: &gtk::Button,
+) -> gtk::Entry {
+    let advanced = page(notebook, tr("Werkzeuge", "Tools"));
     entry(
         &advanced,
         tr("Parallele Dokumente", "Parallel documents"),
-        "1…4 (default 1)",
+        tr("auto oder 1–4 (Standard 1)", "auto or 1–4 (default 1)"),
         ValueOption::Jobs,
         tr(
-            "Anzahl der gleichzeitig verarbeiteten Dokumente, von 1 bis 4. Ein höherer Wert kann mehr Arbeitsspeicher beanspruchen.",
-            "Number of documents processed at once, from 1 to 4. A higher value may use more memory.",
+            "Anzahl der gleichzeitig verarbeiteten Dokumente. „auto“ wählt je nach Rechner bis zu vier. Mehr parallele Dokumente können mehr Arbeitsspeicher benötigen.",
+            "Number of documents processed at once. “auto” chooses up to four based on this computer. More parallel documents can use more memory.",
         ),
         controls,
     );
@@ -498,7 +633,8 @@ fn execution_page(notebook: &gtk::Notebook, controls: &mut Controls) -> gtk::Ent
         ),
         controls,
     );
-    advanced.append(&label(tr("Profile werden über die CLI im Profilmenü verwaltet. Allgemeine Optionen und Fensterzustand werden gespeichert; Quellauswahl, Pfade und Profilfreigaben bleiben sitzungsgebunden.","Profiles are managed through the CLI in the Profiles menu. General options and window state are saved; source selections, paths and profile permissions remain session-only.")));
+    catalog.set_halign(gtk::Align::Start);
+    advanced.append(catalog);
     pandoc_entry
 }
 

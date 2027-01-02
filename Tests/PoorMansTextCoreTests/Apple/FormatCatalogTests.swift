@@ -7,6 +7,23 @@ import XCTest
 /// Tests sichern genau die Zusagen, auf die sich ein Host verlassen darf.
 final class FormatCatalogTests: XCTestCase {
 
+    func testPreflightChecksEachRequestsExplicitPandocPath() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Catalog-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("Actual.rtf")
+        try Data(#"{\rtf1\ansi Example}"#.utf8).write(to: source)
+        let valid = ConversionRequest(
+            inputURL: source, options: .init(pandocExecutable: URL(fileURLWithPath: "/usr/bin/true")))
+        let missing = ConversionRequest(
+            inputURL: source, options: .init(pandocExecutable: root.appendingPathComponent("missing-pandoc")))
+        for (requests, expected) in [([valid, missing], [false, true]), ([missing, valid], [true, false])] {
+            let plan = try BatchPreflight(requests)
+            XCTAssertEqual(plan.entries.map(\.format), [.rtf, .rtf])
+            XCTAssertEqual(plan.entries.map { $0.missingTools.contains(.pandoc) }, expected)
+        }
+    }
+
     func testEveryRegisteredFormatIsDescribedCompletely() {
         let descriptors = DocumentConverter().supportedFormatDescriptors
 

@@ -10,7 +10,18 @@ import Darwin
 #endif
 import PoorMansTextCore
 
+#if os(Linux)
+// Der Prozesswächter besitzt die Eingabepipe. GTK kann die Pause stattdessen
+// über eine leere Datei in seinem privaten Auftragsverzeichnis steuern.
+private let cancellation: ConversionCancellationToken = {
+    guard let path = ProcessInfo.processInfo.environment["PMT_BATCH_PAUSE_FILE"],
+        path.hasPrefix("/")
+    else { return ConversionCancellationToken() }
+    return ConversionCancellationToken(batchPause: { FileManager.default.fileExists(atPath: path) })
+}()
+#else
 private let cancellation = ConversionCancellationToken()
+#endif
 #if os(Windows)
 // Die Desktop-App hält die Eingabepipe bis zum Abbruch offen. Normale
 // Konsolenaufrufe sollen bei umgeleiteter/geschlossener Eingabe weiterlaufen.
@@ -18,7 +29,15 @@ private func installCancellation(_ token: ConversionCancellationToken) {
     if ProcessInfo.processInfo.environment["PMT_CANCEL_ON_STDIN_EOF"] == "1" {
         DispatchQueue.global(qos: .userInitiated).async {
             let input = FileHandle.standardInput
-            while let chunk = try? input.read(upToCount: 4096), !chunk.isEmpty {}
+            // Nur die WPF-App hält diese Pipe offen. EOF bleibt der Abbruch,
+            // P und R steuern die Freigabe des jeweils nächsten Dokuments.
+            while let chunk = try? input.read(upToCount: 1), let command = chunk.first {
+                switch command {
+                case 80: token.setBatchPaused(true)
+                case 82: token.setBatchPaused(false)
+                default: continue
+                }
+            }
             token.cancel()
         }
     }
@@ -97,6 +116,8 @@ do {
         try writeOutputLine("\(ProductInfo.name) \(ProductInfo.version)")
         exit(CLIExitCode.success.rawValue)
     }
+
+    try parsedArguments.validateBatchAndLiteralInput()
 
     if parsedArguments.retryInputsURL != nil {
         let inputs = parsedArguments.inputURLs
@@ -267,25 +288,36 @@ do {
 
     if arguments.writeToStandardOutput {
         if arguments.sourceMapping || arguments.conversionReport {
-            throw CLIArgumentError.standardOutputConflict("cannot be combined with --source-map or --report")
+            throw CLIArgumentError.standardOutputConflict(
+                "cannot be combined with --source-map or --report",
+                german: "kann nicht mit --source-map oder --report kombiniert werden.")
         }
         if arguments.json {
-            throw CLIArgumentError.standardOutputConflict("cannot be combined with --json")
+            throw CLIArgumentError.standardOutputConflict(
+                "cannot be combined with --json",
+                german: "kann nicht mit --json kombiniert werden.")
         }
         if arguments.outputURL != nil {
-            throw CLIArgumentError.standardOutputConflict("cannot be combined with --output")
+            throw CLIArgumentError.standardOutputConflict(
+                "cannot be combined with --output",
+                german: "kann nicht mit --output kombiniert werden.")
         }
         if arguments.outputLayout == .textbundle {
-            throw CLIArgumentError.standardOutputConflict("cannot be combined with --textbundle")
+            throw CLIArgumentError.standardOutputConflict(
+                "cannot be combined with --textbundle",
+                german: "kann nicht mit --textbundle kombiniert werden.")
         }
         // Wie im Katalogmodus: Eine wirkungslose Angabe ist ein Aufruffehler,
         // kein stilles Schlucken.
         if arguments.setsJobs {
-            throw CLIArgumentError.standardOutputConflict("cannot be combined with --jobs")
+            throw CLIArgumentError.standardOutputConflict(
+                "cannot be combined with --jobs",
+                german: "kann nicht mit --jobs kombiniert werden.")
         }
         if arguments.inputURLs.count > 1 || enumerator.isSearchableDirectory(firstInputURL) {
             throw CLIArgumentError.standardOutputConflict(
-                "takes exactly one document, not several or a folder")
+                "takes exactly one document, not several or a folder",
+                german: "erwartet genau ein Dokument. Mehrere Dokumente und Ordner sind nicht zulässig.")
         }
         try convertToStandardOutput(
             firstInputURL, options: options, arguments: arguments, cancellation: cancellation)
@@ -311,7 +343,8 @@ do {
     let destination =
         arguments.outputURL.map(ConversionDestination.directory)
         ?? .adjacentToInput
-    let result = try DocumentConverter().convert(
+    let converter = arguments.literalText ? DocumentConverter.literalText : DocumentConverter()
+    let result = try converter.convert(
         ConversionRequest(
             inputURL: firstInputURL,
             destination: destination,

@@ -26,6 +26,8 @@ pub(super) struct Document {
 struct FieldReview {
     status: ValueStatus,
     diagnostic: Option<String>,
+    #[serde(rename = "selectedSource")]
+    selected_source: Option<usize>,
 }
 
 pub(super) struct CurrentResult {
@@ -51,6 +53,7 @@ pub(super) struct State {
     pub(super) saved_mask: Option<(Mask, PathBuf)>,
     pub(super) result: Option<CurrentResult>,
     pub(super) corrections: HashMap<PathBuf, Corrections>,
+    pub(super) candidate_selections: HashMap<PathBuf, HashMap<String, usize>>,
     pub(super) rejected: Vec<Rule>,
     pub(super) selection: Option<Selection>,
     pub(super) marked: Vec<Selection>,
@@ -115,6 +118,7 @@ impl State {
             return false;
         }
         self.corrections.remove(&source);
+        self.candidate_selections.remove(&source);
         self.select_document(self.index)
     }
 
@@ -178,7 +182,7 @@ impl State {
                     .fields
                     .iter()
                     .map(|field| {
-                        let FieldReview { status, diagnostic } = review
+                        let FieldReview { status, diagnostic, selected_source } = review
                             .remove(&field.name)
                             .ok_or("Missing receipt field status")?;
                         Ok(FieldValue {
@@ -191,6 +195,7 @@ impl State {
                             sources: sources
                                 .remove(&field.name)
                                 .ok_or("Missing receipt field sources")?,
+                            selected_source,
                             diagnostic,
                         })
                     })
@@ -235,6 +240,9 @@ impl State {
     pub(super) fn discard_field_corrections(&mut self, field: &str) {
         for corrections in self.corrections.values_mut() {
             corrections.remove(field);
+        }
+        for choices in self.candidate_selections.values_mut() {
+            choices.remove(field);
         }
     }
 }

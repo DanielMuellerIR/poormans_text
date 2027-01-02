@@ -34,6 +34,33 @@ public struct BatchConverter: Sendable {
     private let converter: DocumentConverter
     public init(converter: DocumentConverter = DocumentConverter()) { self.converter = converter }
 
+    public static func availableAlternative(to original: URL, layout: OutputLayout) -> URL? {
+        availableAlternative(to: original, layout: layout, excluding: BatchOutputReservations())
+    }
+
+    static func availableAlternative(
+        to original: URL, layout: OutputLayout, excluding reserved: BatchOutputReservations
+    ) -> URL? {
+        // Ein neuer Dateiname hilft nicht, wenn der Elternordner selbst
+        // Teil eines anderen geplanten Ergebnisses ist.
+        guard !reserved.hasReservedAncestor(BatchSourceProtection.reservationKey(original)) else {
+            return nil
+        }
+        let parent = original.deletingLastPathComponent()
+        let name = original.lastPathComponent
+        let suffix = layout == .textbundle ? ".textbundle" : "-markdown"
+        let base = name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
+        for number in 2...1_000 {
+            let alternative = parent.appendingPathComponent("\(base)-\(number)\(suffix)", isDirectory: true)
+            if !FileManager.default.fileExists(atPath: alternative.path),
+                !reserved.conflicts(with: BatchSourceProtection.reservationKey(alternative))
+            {
+                return alternative
+            }
+        }
+        return nil
+    }
+
     public func convert(
         _ requests: [ConversionRequest],
         jobs: Int = 1,
@@ -58,9 +85,10 @@ public struct BatchConverter: Sendable {
             seenSources.insert($0.standardizedFileURL).inserted
         }
         #endif
-        let plan = try BatchOutputPlan(requests: requests, roots: outputRoots, sources: sources)
+        let plan = try BatchOutputPlan(
+            requests: requests, roots: outputRoots, sources: sources, cancellation: cancellation)
         try cancellation.checkCancellation()
-        try plan.prepareRoots(cancellation)
+        try plan.checkRoots(cancellation, create: true)
         let state = State(count: requests.count)
         let group = DispatchGroup()
         let queue = DispatchQueue(label: "PoorMansText.Batch", qos: .userInitiated, attributes: .concurrent)
@@ -72,12 +100,12 @@ public struct BatchConverter: Sendable {
                     let request = plan.requests[index]
                     let result: BatchConversionResult
                     do {
-                        try cancellation.checkCancellation()
+                        try cancellation.waitForBatchResume()
                         if let error = plan.errors[index] { throw error }
                         state.started(index)
                         progress?(state.event(index: index, input: request.inputURL))
                         try cancellation.checkCancellation()
-                        try plan.prepareParent(at: index)
+                        try plan.prepareParent(at: index, cancellation: cancellation)
                         let context = ConversionExecution.Context(
                             cancellation: cancellation, progress: nil,
                             processTimeout: processTimeout, protectedInputs: plan.sources,
@@ -152,23 +180,40 @@ public struct BatchConverter: Sendable {
 /// Quelldokuments liegt. Unbekannte Volume-Eigenschaften werden konservativ wie
 /// ein Dateisystem ohne Groß-/Kleinschreibungsunterscheidung behandelt.
 enum BatchSourceProtection {
-    static func validate(_ outputs: [URL], sources: [URL]) throws {
-        let resolvedOutputs = outputs.map { ($0, $0.standardizedFileURL.resolvingSymlinksInPath().path) }
+    static func validate(
+        _ outputs: [URL], sources: [URL],
+        cancellation: ConversionCancellationToken? = ConversionExecution.current?.cancellation
+    ) throws {
+        guard !outputs.isEmpty, !sources.isEmpty else { return }
+        var exact = Set<String>()
+        var folded = Set<String>()
         for source in sources {
+            try cancellation?.checkCancellation()
             let resolved = source.standardizedFileURL.resolvingSymlinksInPath()
             let sensitive =
                 (try? resolved.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
                 .volumeSupportsCaseSensitiveNames == true
-            let sourcePath = sensitive ? resolved.path : resolved.path.lowercased()
-            for (output, resolvedOutput) in resolvedOutputs {
-                let outputPath = sensitive ? resolvedOutput : resolvedOutput.lowercased()
-                guard
-                    !FileSystemPath.equal(outputPath, sourcePath)
-                        && !FileSystemPath.hasPrefix(outputPath, sourcePath + "/")
-                else { throw ConversionError.outputInsideInput(output) }
+            if sensitive {
+                exact.insert(FileSystemPath.key(resolved.path))
+            } else {
+                folded.insert(FileSystemPath.key(resolved.path.lowercased()))
+            }
+        }
+        for output in outputs {
+            try cancellation?.checkCancellation()
+            let path = output.standardizedFileURL.resolvingSymlinksInPath().path
+            if contains(path, in: exact) || contains(path.lowercased(), in: folded) {
+                throw ConversionError.outputInsideInput(output)
             }
         }
     }
+
+    private static func contains(_ path: String, in sources: Set<String>) -> Bool {
+        guard !sources.isEmpty else { return false }
+        let key = FileSystemPath.key(path)
+        return sources.contains(key) || FileSystemPath.ancestors(of: key).contains(where: sources.contains)
+    }
+
     static func reservationKey(_ url: URL) -> String {
         let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
         #if os(Linux) || os(Windows)
@@ -188,7 +233,27 @@ enum BatchSourceProtection {
     }
 }
 
-private struct BatchOutputPlan: Sendable {
+/// Ausgabeordner dürfen weder gleich noch ineinander verschachtelt sein.
+/// Die getrennten Mengen vermeiden einen Vergleich jedes neuen Ziels mit
+/// sämtlichen bisherigen Zielen und gelten auch für vorgeschlagene Namen.
+struct BatchOutputReservations {
+    private var outputs = Set<String>()
+    private var parents = Set<String>()
+
+    func hasReservedAncestor(_ key: String) -> Bool {
+        !outputs.isEmpty && FileSystemPath.ancestors(of: key).contains(where: outputs.contains)
+    }
+
+    func conflicts(with key: String) -> Bool {
+        outputs.contains(key) || parents.contains(key) || hasReservedAncestor(key)
+    }
+
+    mutating func insert(_ key: String) {
+        if outputs.insert(key).inserted { parents.formUnion(FileSystemPath.ancestors(of: key)) }
+    }
+}
+
+struct BatchOutputPlan: Sendable {
     let requests: [ConversionRequest]
     let roots: [URL]
     let sources: [URL]
@@ -196,14 +261,24 @@ private struct BatchOutputPlan: Sendable {
     let outputs: [URL?]
     let resolvedOutputs: [URL?]
     let errors: [Int: ConversionError]
-    init(requests: [ConversionRequest], roots: [URL], sources: [URL]) throws {
+    init(
+        requests: [ConversionRequest], roots: [URL], sources: [URL],
+        cancellation: ConversionCancellationToken
+    ) throws {
         self.requests = requests
         self.roots = roots
         #if os(Windows)
-        for url in sources + roots { try WindowsFileSystem.validate(url) }
+        for source in sources { try WindowsFileSystem.validate(source) }
+        // Eine ungültige Wurzel vor ihren abhängigen, noch nicht existierenden
+        // Unterpfaden melden. Der Dateisystem-Check öffnet jede Komponente.
+        for root in roots {
+            try cancellation.checkCancellation()
+            try WindowsFileSystem.ensureDirectory(at: root, intermediates: false, create: false)
+        }
         #endif
         var snapshots: [String: URL] = [:]
         for source in sources {
+            try cancellation.checkCancellation()
             snapshots[FileSystemPath.key(source.standardizedFileURL.path)] = source.standardizedFileURL
                 .resolvingSymlinksInPath()
         }
@@ -232,26 +307,30 @@ private struct BatchOutputPlan: Sendable {
         for output in outputs.compactMap({ $0 }) { try WindowsFileSystem.validate(output) }
         #endif
         resolvedOutputs = outputs.map { $0?.resolvingSymlinksInPath() }
-        try BatchSourceProtection.validate(outputs.compactMap { $0 } + roots, sources: sources)
-        var reserved = [String]()
+        try BatchSourceProtection.validate(outputs.compactMap { $0 } + roots, sources: sources, cancellation: cancellation)
+        var reserved = BatchOutputReservations()
         var errors: [Int: ConversionError] = [:]
         for (index, output) in outputs.enumerated() {
+            try cancellation.checkCancellation()
             guard let output else { continue }
             let key = BatchSourceProtection.reservationKey(output)
-            if reserved.contains(where: { $0 == key || $0.hasPrefix(key + "/") || key.hasPrefix($0 + "/") }) {
+            if reserved.conflicts(with: key) {
                 errors[index] = .outputAlreadyExists(output)
             } else {
-                reserved.append(key)
+                reserved.insert(key)
             }
         }
         self.errors = errors
     }
-    func prepareRoots(_ cancellation: ConversionCancellationToken) throws {
-        try BatchSourceProtection.validate(outputs.compactMap { $0 } + roots, sources: sources)
+    func checkRoots(_ cancellation: ConversionCancellationToken, create: Bool = false) throws {
+        if create {
+            try BatchSourceProtection.validate(
+                outputs.compactMap { $0 } + roots, sources: sources, cancellation: cancellation)
+        }
         for root in roots {
             try cancellation.checkCancellation()
             #if os(Windows)
-            try WindowsFileSystem.ensureDirectory(at: root, intermediates: false)
+            try WindowsFileSystem.ensureDirectory(at: root, intermediates: false, create: create)
             #else
             var directory: ObjCBool = false
             if FileManager.default.fileExists(atPath: root.path, isDirectory: &directory) {
@@ -261,13 +340,15 @@ private struct BatchOutputPlan: Sendable {
                 guard FileManager.default.fileExists(atPath: parent.path, isDirectory: &directory),
                     directory.boolValue
                 else { throw ConversionError.outputParentDoesNotExist(root) }
-                try BatchSourceProtection.validate([root], sources: sources)
-                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+                if create {
+                    try BatchSourceProtection.validate([root], sources: sources, cancellation: cancellation)
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+                }
             }
             #endif
         }
     }
-    func prepareParent(at index: Int) throws {
+    func prepareParent(at index: Int, cancellation: ConversionCancellationToken) throws {
         #if os(Linux) || os(Windows)
         for source in sources {
             guard let snapshot = sourceSnapshots[FileSystemPath.key(source.standardizedFileURL.path)] else {
@@ -288,7 +369,8 @@ private struct BatchOutputPlan: Sendable {
         guard let resolved = resolvedOutputs[index],
             FileSystemPath.equal(output.resolvingSymlinksInPath(), resolved)
         else { throw ConversionError.fileSystemFailure("the planned batch output location changed") }
-        try BatchSourceProtection.validate([output, output.deletingLastPathComponent()], sources: sources)
+        try BatchSourceProtection.validate(
+            [output, output.deletingLastPathComponent()], sources: sources, cancellation: cancellation)
         #if os(Windows)
         try WindowsFileSystem.ensureDirectory(at: output.deletingLastPathComponent(), intermediates: true)
         #else

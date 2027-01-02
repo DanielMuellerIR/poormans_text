@@ -1,12 +1,14 @@
 mod canvas;
 mod fields;
 mod jobs;
+mod review;
 mod state;
 mod view;
 
 use self::{
     fields::FieldRow,
     jobs::{Active, FileAction},
+    review::ReviewAction,
     state::{Document, Evaluation, PageVisit, Selection, State},
     view::View,
 };
@@ -143,6 +145,21 @@ impl Editor {
                 .map(|(_, path)| path.clone());
             if let Some(path) = path {
                 editor.start_file(FileAction::LoadMask, path);
+            }
+        });
+        clicked(&self.view.mask.suggest_mask, self, |editor| {
+            editor.choose_review(ReviewAction::SuggestMask)
+        });
+        clicked(&self.view.mask.compare_pdfs, self, |editor| {
+            editor.choose_review(ReviewAction::EvaluateBatch)
+        });
+        clicked(&self.view.mask.invoice, self, |editor| {
+            editor.show_invoice()
+        });
+        let review = Rc::downgrade(self);
+        self.view.mask.review_only.connect_toggled(move |_| {
+            if let Some(editor) = review.upgrade() {
+                editor.render_results();
             }
         });
         clicked(&self.view.mask.save, self, |editor| {
@@ -431,6 +448,15 @@ impl Editor {
         self.view.mask.selected.set_sensitive(editable);
         self.view
             .mask
+            .suggest_mask
+            .set_sensitive(editable && active.is_none() && source.is_some());
+        self.view
+            .mask
+            .compare_pdfs
+            .set_sensitive(editable && active.is_none() && !state.mask.fields.is_empty());
+        self.view.mask.invoice.set_sensitive(state.can_export());
+        self.view
+            .mask
             .load
             .set_sensitive(editable && active.is_none());
         self.view
@@ -503,6 +529,7 @@ impl Editor {
             state.saved_mask = Some((mask.clone(), path));
             state.mask = mask;
             state.corrections.clear();
+            state.candidate_selections.clear();
             state.marked.clear();
             state.selection = None;
         }

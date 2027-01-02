@@ -28,6 +28,16 @@ final class EPUBSelectionTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["selection.epub"])
     }
 
+    func testNestedNavigationPreservesDepthAndSourceOrder() throws {
+        let source = try EPUBSelectionFixture.create(in: root, variant: "nested-nav")
+        let navigation = try DocumentConverter().inspectEPUBContents(source).navigation
+        XCTAssertEqual(navigation.map(\.title), ["Alpha", "Beta", "Beta section", "Gamma"])
+        XCTAssertEqual(navigation.map(\.chapter), [2, 1, 1, 3])
+        XCTAssertEqual(navigation.map(\.depth), [0, 0, 1, 2])
+        let legacy = Data(#"{"chapter":1,"title":"Beta","fragment":"detail"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(EPUBNavigationEntry.self, from: legacy).depth)
+    }
+
     func testTruncatedOverviewKnowsWhichUnlistedChaptersAreSelectable() throws {
         let source = try EPUBSelectionFixture.create(in: root, variant: "unreadable-alpha")
         let summary = try DocumentConverter().inspectEPUBContents(source, maximumChapters: 1)
@@ -194,6 +204,18 @@ enum EPUBSelectionFixture {
         </manifest><spine>\(spine)</spine></package>
         """
         var nav = brokenNavigation ? "<html><broken" : "<html xmlns=\"\(EPUBSelectionPackage.xhtml)\"><body><nav><a href=\"a/ch.xhtml#target\">Alpha</a><a href=\"b/ch.xhtml#target\">Beta</a><a href=\"b/ch.xhtml#detail\">Beta section</a><a href=\"gamma.xhtml#target\">Gamma</a></nav></body></html>"
+        if variant == "nested-nav" {
+            nav = """
+            <html xmlns="\(EPUBSelectionPackage.xhtml)"><body><nav><ol>
+              <li><a href="a/ch.xhtml#target">Alpha</a></li>
+              <li><a href="b/ch.xhtml#target">Beta</a><ol>
+                <li><a href="b/ch.xhtml#detail">Beta section</a><ol>
+                  <li><a href="gamma.xhtml#target">Gamma</a></li>
+                </ol></li>
+              </ol></li>
+            </ol></nav></body></html>
+            """
+        }
         if variant == "missing-nav-target" { nav = nav.replacingOccurrences(of: "a/ch.xhtml#target", with: "missing.xhtml#target") }
         func chapter(_ marker: String, prefix: String, links: String) -> String {
             "<html xmlns=\"\(EPUBSelectionPackage.xhtml)\"><head><title>\(marker)</title></head><body><h1 id=\"target\">\(marker)</h1><p id=\"detail\">Detail text</p>\(links)<p><img src=\"\(prefix)picture.png\" alt=\"Picture\"/></p><pre><code>[literal](literal.png)</code></pre></body></html>"

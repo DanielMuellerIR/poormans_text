@@ -14,6 +14,7 @@ internal static class Program
     {
         Expect(ClipboardProblem.Empty);
         Expect(ClipboardProblem.PlainText, (DataFormats.UnicodeText, "Plain text"u8.ToArray()));
+        VerifyLiteralText();
         Expect(ClipboardProblem.Unsupported, (DataFormats.FileDrop, "path"u8.ToArray()));
         var rtf = "{\\rtf1\\ansi Probe}"u8.ToArray();
         var html = "<html><body>Überblick</body></html>"u8.ToArray();
@@ -84,6 +85,21 @@ internal static class Program
             Console.WriteLine("Win32 PNG OK");
         }
         finally { Clipboard.Clear(); }
+    }
+
+    private static void VerifyLiteralText()
+    {
+        string literal = "# Das ist keine Überschrift\r\n[Link](https://example.invalid) 😃\r\n";
+        var data = new DataObject();
+        data.SetData(DataFormats.UnicodeText, Encoding.Unicode.GetBytes(literal + '\0'), false);
+        data.SetData(DataFormats.Html, "<b>Formatted</b>"u8.ToArray(), false);
+        var advertised = data.GetFormats(false).ToDictionary(name => (uint)DataFormats.GetDataFormat(name).Id);
+        using var directory = new ClipboardDirectory();
+        var snapshot = ClipboardSnapshot.ReadLiteral(advertised, id => (byte[])data.GetData(advertised[id], false)!);
+        string path = snapshot.MaterializeAsync(directory, default).GetAwaiter().GetResult();
+        if (!snapshot.IsLiteralText || Path.GetExtension(path) != ".txt"
+            || !File.ReadAllBytes(path).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(literal)))
+            throw new InvalidDataException("Literal text bytes");
     }
 
     private static ClipboardSnapshot Read(params (string Name, byte[] Bytes)[] items)

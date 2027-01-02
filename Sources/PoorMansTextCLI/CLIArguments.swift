@@ -32,6 +32,10 @@ struct ParsedArguments {
     var json = false
     var progress = false
     var timeout: TimeInterval?
+    var literalText = false
+    var plan = false
+    var renameConflicts = false
+    var automaticJobs = false
     var jobs = 1
     var setsJobs = false
     var showHelp = false
@@ -59,6 +63,41 @@ struct ParsedArguments {
     var setsSpreadsheetRendering = false
     /// Wie bei Tabellen ist die explizite Angabe im Katalogmodus ein Fehler.
     var setsImageTextRecognition = false
+
+    func validateBatchAndLiteralInput() throws {
+        if self.literalText {
+            guard self.inputURLs.count == 1, let file = self.inputURLs.first,
+                file.pathExtension.lowercased() == "txt", !InputEnumerator().isSearchableDirectory(file),
+                !self.listFormats, !self.listProfiles, !self.listPages, !self.listSlides, !self.listChapters,
+                !self.listSheets, self.sourcePreview == nil, !self.plan, !self.renameConflicts,
+                self.retryInputsURL == nil,
+                self.showProfileName == nil, self.importProfileURL == nil, self.exportProfileURL == nil,
+                self.deleteProfileName == nil, self.saveProfileName == nil, self.replaceProfileURL == nil
+            else {
+                throw CLIArgumentError.invalidConversionOption(
+                    "--literal-text requires a single UTF-8 .txt input.",
+                    german: "--literal-text erwartet eine einzelne UTF-8-Datei mit der Endung .txt.")
+            }
+        }
+
+        if self.plan || self.renameConflicts {
+            guard let first = self.inputURLs.first,
+                self.inputURLs.count > 1 || InputEnumerator().isSearchableDirectory(first),
+                !self.writeToStandardOutput, !self.listFormats, !self.listProfiles, !self.listPages,
+                !self.listSlides,
+                !self.listChapters, !self.listSheets, self.sourcePreview == nil, self.showProfileName == nil,
+                self.importProfileURL == nil, self.exportProfileURL == nil, self.deleteProfileName == nil,
+                self.saveProfileName == nil, self.replaceProfileURL == nil,
+                !self.plan || (self.json && !self.renameConflicts)
+            else {
+                throw CLIArgumentError.invalidConversionOption(
+                    "Use --plan --json or --rename-conflicts with multiple inputs or a folder.",
+                    german:
+                        "Verwende --plan --json oder --rename-conflicts mit mehreren Eingaben oder einem Ordner."
+                )
+            }
+        }
+    }
 }
 
 #if os(Windows)
@@ -133,6 +172,10 @@ let usage =
           --report            Save conversion-report.json with source/output hashes, options and source mappings.
           --stdout            Print the Markdown to standard output instead of writing a folder.
           --progress          Report phases and page/sheet/slide/cell/message/note progress on stderr.
+          --literal-text      Preserve one UTF-8 .txt file as literal text (up to 64 MiB).
+          --plan --json       Inspect a batch and its proposed outputs without writing files.
+          --rename-conflicts  Choose unused names for occupied batch destinations.
+          --jobs auto         Choose concurrency based on file type, size and memory.
           --jobs 1..4         Convert up to four batch documents concurrently (default: 1); OCR stays serial.
           --timeout SECONDS   Limit each external tool process (positive seconds).
           --json              Write a machine-readable result to stdout.
@@ -288,6 +331,9 @@ private func apply(flag: String, to parsed: inout ParsedArguments) throws {
         parsed.pdfOptions.pdfDehyphenate = true
     case "--json": parsed.json = true
     case "--formats": parsed.listFormats = true
+    case "--literal-text": parsed.literalText = true
+    case "--plan": parsed.plan = true
+    case "--rename-conflicts": parsed.renameConflicts = true
     case "--list-pages": parsed.listPages = true
     case "--list-sheets": parsed.listSheets = true
     case "--list-slides": parsed.listSlides = true
@@ -319,42 +365,53 @@ private func apply(option: String, value: String, to parsed: inout ParsedArgumen
     case "--timeout":
         guard let seconds = Double(value), seconds.isFinite, seconds > 0 else {
             throw CLIArgumentError.invalidConversionOption(
-                "--timeout requires positive finite seconds"
+                "--timeout requires positive finite seconds",
+                german: "--timeout erwartet eine positive, endliche Anzahl Sekunden."
             )
         }
         parsed.timeout = seconds
     case "--docx-changes":
         guard let mode = DOCXChangeMode(rawValue: value) else {
-            throw CLIArgumentError.invalidConversionOption("--docx-changes requires accept, reject, or mark")
+            throw CLIArgumentError.invalidConversionOption(
+                "--docx-changes requires accept, reject, or mark",
+                german: "--docx-changes erwartet accept, reject oder mark.")
         }
         parsed.docxChangeMode = mode
         parsed.setsDOCXChangeMode = true
     case "--preview-page", "--preview-frame":
         guard parsed.sourcePreview == nil, let index = Int(value), (1...1000).contains(index) else {
             throw CLIArgumentError.invalidConversionOption(
-                "a source preview requires exactly one page or frame index between 1 and 1000")
+                "a source preview requires exactly one page or frame index between 1 and 1000",
+                german: "Für die Vorschau ist genau eine Seiten- oder Bildnummer von 1 bis 1000 erforderlich."
+            )
         }
         parsed.sourcePreview = option == "--preview-page" ? .page(index) : .frame(index)
     case "--pdf-ocr":
         parsed.setsPDFOptions = true
         guard let mode = PDFTextRecognition(rawValue: value) else {
-            throw CLIArgumentError.invalidConversionOption("--pdf-ocr requires auto, always, or off")
+            throw CLIArgumentError.invalidConversionOption(
+                "--pdf-ocr requires auto, always, or off",
+                german: "--pdf-ocr erwartet auto, always oder off.")
         }
         parsed.pdfOptions.pdfTextRecognition = mode
     case "--pdf-pages":
         parsed.setsPDFOptions = true
         do { parsed.pdfOptions.pdfPages = try IndexSelection(value) } catch {
-            throw CLIArgumentError.invalidConversionOption("--pdf-pages: " + error.localizedDescription)
+            throw CLIArgumentError.invalidSelection(option: "--pdf-pages", value: value, cause: error)
         }
     case "--pdf-layout":
         parsed.setsPDFOptions = true
         guard let layout = PDFLayout(rawValue: value) else {
-            throw CLIArgumentError.invalidConversionOption("--pdf-layout requires auto or legacy")
+            throw CLIArgumentError.invalidConversionOption(
+                "--pdf-layout requires auto or legacy",
+                german: "--pdf-layout erwartet auto oder legacy.")
         }
         parsed.pdfOptions.pdfLayout = layout
     case "--ocr-method":
         guard let method = OCRMethod(rawValue: value) else {
-            throw CLIArgumentError.invalidConversionOption("--ocr-method requires standard or structured")
+            throw CLIArgumentError.invalidConversionOption(
+                "--ocr-method requires standard or structured",
+                german: "--ocr-method erwartet standard oder structured.")
         }
         parsed.pdfOptions.ocrMethod = method
         parsed.setsPDFOptions = true
@@ -366,26 +423,41 @@ private func apply(option: String, value: String, to parsed: inout ParsedArgumen
                 ? []
                 : try OCRLanguageSelection.resolve(
                     value.components(separatedBy: ","))
-        } catch { throw CLIArgumentError.invalidConversionOption(error.localizedDescription) }
+        } catch {
+            throw CLIArgumentError.invalidConversionOption(
+                error.localizedDescription,
+                german:
+                    "--ocr-language: Die Auswahl \(value) ist ungültig oder wird auf diesem System nicht unterstützt."
+            )
+        }
     case "--jobs":
+        parsed.automaticJobs = value == "auto"
+        if parsed.automaticJobs {
+            parsed.setsJobs = true
+            return
+        }
         guard let jobs = Int(value), (1...4).contains(jobs) else {
-            throw CLIArgumentError.invalidConversionOption("--jobs requires an integer from 1 through 4")
+            throw CLIArgumentError.invalidConversionOption(
+                "--jobs requires an integer from 1 through 4",
+                german: "--jobs erwartet eine ganze Zahl von 1 bis 4.")
         }
         parsed.jobs = jobs
         parsed.setsJobs = true
     case "--epub-chapters":
         do { parsed.epubChapters = try IndexSelection(value) } catch {
-            throw CLIArgumentError.invalidConversionOption("--epub-chapters: " + error.localizedDescription)
+            throw CLIArgumentError.invalidSelection(option: "--epub-chapters", value: value, cause: error)
         }
     case "--slides":
         do {
             parsed.presentationSelection = PresentationSelection(
                 slides: try IndexSelection(value),
                 includeNotes: parsed.presentationIncludeNotes)
-        } catch { throw CLIArgumentError.invalidConversionOption("--slides: " + error.localizedDescription) }
+        } catch { throw CLIArgumentError.invalidSelection(option: "--slides", value: value, cause: error) }
     case "--notes", "--default-notes":
         guard ["on", "off"].contains(value) else {
-            throw CLIArgumentError.invalidConversionOption("\(option) requires on or off")
+            throw CLIArgumentError.invalidConversionOption(
+                "\(option) requires on or off",
+                german: "\(option) erwartet on oder off.")
         }
         parsed.presentationIncludeNotes = value == "on"
         if option == "--notes" { parsed.presentationNotesOnly = true }
@@ -396,24 +468,30 @@ private func apply(option: String, value: String, to parsed: inout ParsedArgumen
     case "--sheets":
         guard !parsed.setsSheetSelection else {
             throw CLIArgumentError.invalidConversionOption(
-                "--sheets cannot be repeated or combined with --sheet-name")
+                "--sheets cannot be repeated or combined with --sheet-name",
+                german: "--sheets ist nur einmal zulässig und kann nicht mit --sheet-name kombiniert werden.")
         }
         do {
             parsed.sheetSelection =
                 value == "all" ? .all : value == "visible" ? .visible : .indices(try IndexSelection(value))
-        } catch { throw CLIArgumentError.invalidConversionOption("--sheets: " + error.localizedDescription) }
+        } catch { throw CLIArgumentError.invalidSelection(option: "--sheets", value: value, cause: error) }
         parsed.setsSheetSelection = true
     case "--sheet-name":
         guard !value.isEmpty, value.utf8.count <= 1_024 else {
-            throw CLIArgumentError.invalidConversionOption("--sheet-name requires 1 through 1024 UTF-8 bytes")
+            throw CLIArgumentError.invalidConversionOption(
+                "--sheet-name requires 1 through 1024 UTF-8 bytes",
+                german: "--sheet-name erwartet 1 bis 1024 UTF-8-Bytes.")
         }
         if parsed.setsSheetSelection {
             guard case .names(let names) = parsed.sheetSelection else {
                 throw CLIArgumentError.invalidConversionOption(
-                    "--sheet-name cannot be combined with --sheets")
+                    "--sheet-name cannot be combined with --sheets",
+                    german: "--sheet-name kann nicht mit --sheets kombiniert werden.")
             }
             guard names.count < 256 else {
-                throw CLIArgumentError.invalidConversionOption("at most 256 sheet names may be selected")
+                throw CLIArgumentError.invalidConversionOption(
+                    "at most 256 sheet names may be selected",
+                    german: "Es können höchstens 256 Blattnamen ausgewählt werden.")
             }
             parsed.sheetSelection = .names(names + [value])
         } else {
@@ -423,11 +501,13 @@ private func apply(option: String, value: String, to parsed: inout ParsedArgumen
     case "--cell-range":
         do {
             guard parsed.cellRanges.count < 64 else {
-                throw CLIArgumentError.invalidConversionOption("at most 64 cell ranges may be selected")
+                throw CLIArgumentError.invalidConversionOption(
+                    "at most 64 cell ranges may be selected",
+                    german: "Es können höchstens 64 Zellbereiche ausgewählt werden.")
             }
             parsed.cellRanges.append(try SpreadsheetCellRange(value))
         } catch {
-            throw CLIArgumentError.invalidConversionOption("--cell-range: " + error.localizedDescription)
+            throw CLIArgumentError.invalidSelection(option: "--cell-range", value: value, cause: error)
         }
     case "--spreadsheet-format":
         parsed.spreadsheetRendering = try spreadsheetRendering(value)
@@ -454,7 +534,9 @@ private func apply(option: String, value: String, to parsed: inout ParsedArgumen
 /// Rückfrage und ohne Fehler.
 func fileURL(_ path: String, option: String) throws -> URL {
     guard !path.isEmpty else {
-        throw CLIArgumentError.invalidConversionOption("\(option) needs a path, but the value is empty")
+        throw CLIArgumentError.invalidConversionOption(
+            "\(option) needs a path, but the value is empty",
+            german: "\(option) erwartet einen Pfad. Der Wert ist leer.")
     }
     #if os(Windows)
     // Vor URL-Initialisierung und Verzeichniserkennung keine UNC-, Geräte-
@@ -464,7 +546,9 @@ func fileURL(_ path: String, option: String) throws -> URL {
         !normalized.contains(":")
             || normalized.range(of: #"^[a-zA-Z]:/[^:]*$"#, options: .regularExpression) != nil
     else {
-        throw CLIArgumentError.invalidConversionOption("\(option) requires a local file path")
+        throw CLIArgumentError.invalidConversionOption(
+            "\(option) requires a local file path",
+            german: "\(option) erwartet einen lokalen Dateipfad.")
     }
     let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
     return URL(fileURLWithPath: path, isDirectory: false, relativeTo: base).standardizedFileURL
@@ -495,17 +579,19 @@ func imageTextRecognition(_ value: String) throws -> ImageTextRecognition {
 }
 
 enum CLIArgumentError: LocalizedError {
-    case invalidConversionOption(String)
+    case invalidConversionOption(String, german: String? = nil)
+    case invalidSelection(option: String, value: String, cause: Error)
     case missingValue(String)
     case unknownOption(String)
     case formatsTakesNoInput
-    case standardOutputConflict(String)
+    case standardOutputConflict(String, german: String)
     case invalidSpreadsheetFormat(String)
     case invalidImageOCROption(String)
 
     var errorDescription: String? {
         switch self {
-        case .invalidConversionOption(let reason): reason
+        case .invalidConversionOption(let reason, _): reason
+        case .invalidSelection(let option, _, let cause): "\(option): \(cause.localizedDescription)"
         case .missingValue(let option):
             "Missing value for \(option)."
         case .unknownOption(let option):
@@ -519,7 +605,7 @@ enum CLIArgumentError: LocalizedError {
             --formats lists formats only; it takes no input document, output \
             directory, or conversion option.
             """
-        case .standardOutputConflict(let reason):
+        case .standardOutputConflict(let reason, _):
             "--stdout \(reason)."
         case .invalidSpreadsheetFormat(let value):
             "Unknown spreadsheet format: \(value). Use table or tsv."
@@ -527,6 +613,28 @@ enum CLIArgumentError: LocalizedError {
             "Unknown image OCR option: \(value). Use on or off."
         }
     }
+
+    var germanDescription: String {
+        switch self {
+        case .invalidConversionOption(let reason, let translated):
+            translated ?? diagnosticText(reason, german: true)
+        case .invalidSelection(let option, let value, _):
+            option == "--cell-range"
+                ? "\(option): Ungültiger Zellbereich \(value). Verwende eine Adresse oder einen Bereich wie B2:D8."
+                : "\(option): Ungültige Auswahl \(value). Verwende positive Positionen oder Bereiche wie 1,3-5."
+        case .missingValue(let option): "Fehlender Wert für \(option)."
+        case .unknownOption(let option): "Unbekannte Option: \(option)"
+        case .formatsTakesNoInput:
+            "--formats erwartet keine Eingaben, Ausgabeordner oder Konvertierungsoptionen."
+        case .standardOutputConflict(_, let translated):
+            "--stdout " + translated
+        case .invalidSpreadsheetFormat(let value):
+            "Unbekanntes Tabellenformat: \(value). Verwende table oder tsv."
+        case .invalidImageOCROption(let value):
+            "Unbekannte Bild-OCR-Option: \(value). Verwende on oder off."
+        }
+    }
+
 }
 
 /// Baut die Katalogantwort. Ausgelagert, damit Text- und JSON-Ausgabe

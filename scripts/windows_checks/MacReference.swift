@@ -75,7 +75,7 @@ enum MacReference {
             window.displayIfNeeded()
             let request = root.appendingPathComponent("capture")
             try "\(window.windowNumber) \(token)-\(title)\n".write(to: request, atomically: true, encoding: .utf8)
-            for _ in 0..<150 {
+            for _ in 0..<300 {
                 if !FileManager.default.fileExists(atPath: request.path) { return }
                 try await Task.sleep(for: .milliseconds(100))
             }
@@ -91,9 +91,13 @@ enum MacReference {
                 selection.referenceCase = name
                 try await show(selection, name, 680, 640)
             }
-            return
+            if env["PMT_CAPTURE_ALL"] != "1" { return }
         }
         try await show(ContentView(), "start", 620, 452)
+        #if PMT_CURRENT_CAPTURE
+        try await show(ContentView(), "minimum", 560, 430)
+        try await show(FormatCatalogView(pandoc: {}, commandLine: {}), "formats", 560, 440)
+        #endif
         try await show(ContentView(referenceExpanded: true), "options", 620, 452)
         try await show(ReceiptBatchView(), "batch", 810, 580)
         try await show(ReceiptEditorView(input: .init(pdf: pdf)), "receipt", 1100, 720)
@@ -125,8 +129,19 @@ enum MacReference {
         guard case .batchFinished(let items) = model.state, items.count == 2,
             items.allSatisfy({ $0.result != nil }) else { throw CocoaError(.fileReadCorruptFile) }
         try await show(ContentView(), "documents", 620, 452)
+        if env["PMT_CAPTURE_CURRENT"] == "1" {
+            try await show(ContentView(), "wide", 1100, 660)
+        }
         model.reset()
         try model.saveProfile(named: "Büro PMT")
         try await show(ProfileControls(model: model).manager, "profiles", 600, 520)
+        #if PMT_CURRENT_CAPTURE
+        let plan = try BatchPreflight([first, second].map { model.request(for: $0, options: model.conversionOptions) })
+        try await show(BatchPlanView(plan: plan, decide: { _ in }), "plan", 570, 405)
+        model.setQueuePaused(true)
+        guard model.enqueue([first, second]), model.enqueue([pdf]) else { throw CocoaError(.fileReadUnknown) }
+        try await show(ConversionQueueView(), "queue", 570, 405)
+        for job in model.pendingJobs { model.removeJob(job.id) }
+        #endif
     }
 }

@@ -57,6 +57,17 @@ enum FileSystemPath {
         #endif
     }
 
+    static func ancestors(of key: String) -> [String] {
+        // Ein führendes Kombinationszeichen kann mit dem Slash ein einziges
+        // Swift-Character bilden. Pfadgrenzen liegen trotzdem am Slash-Byte.
+        let bytes = key.utf8
+        return bytes.indices.compactMap { index in
+            guard bytes[index] == 47 else { return nil }
+            if index == bytes.startIndex { return key == "/" ? nil : "/" }
+            return String(decoding: bytes[..<index], as: UTF8.self)
+        }
+    }
+
     static func hasPrefix(_ path: String, _ prefix: String) -> Bool {
         #if os(Linux)
         return path.utf8.starts(with: prefix.utf8)

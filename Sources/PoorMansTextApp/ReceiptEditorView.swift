@@ -22,9 +22,13 @@ enum ReceiptFilePanels {
     }
 
     static func saveJSON(title: String, name: String) -> URL? {
+        save(.json, title: title, name: name)
+    }
+
+    static func save(_ type: UTType, title: String, name: String) -> URL? {
         let panel = NSSavePanel()
         panel.title = NSLocalizedString(title, comment: "")
-        panel.allowedContentTypes = [.json]
+        panel.allowedContentTypes = [type]
         panel.nameFieldStringValue = name
         return panel.runModal() == .OK ? panel.url : nil
     }
@@ -57,10 +61,16 @@ struct ReceiptEditorView: View {
     @State private var error: String?
     @State private var loadError: String?
     @State private var sheet: EditorSheet?
+    @State private var reviewOnly = false
+    @State private var comparisonTask: Task<Void, Never>?
+    @State private var maskSuggestionTask: Task<Void, Never>?
+    @State private var maskSuggestion: ReceiptMaskSuggestion?
+    @State private var maskSearchFinished = false
 
     private struct SourceCorrections {
         let identity: ConversionSourceIdentity
         var values: [UUID: String] = [:]
+        var candidates: [UUID: Int] = [:]
     }
 
     private struct Correction {
@@ -74,11 +84,13 @@ struct ReceiptEditorView: View {
     private enum EditorSheet: Identifiable {
         case json(String)
         case correction(Correction)
+        case comparison(ReceiptBatchEvaluation)
 
         var id: String {
             switch self {
             case .json: "json"
             case .correction: "correction"
+            case .comparison: "comparison"
             }
         }
     }
@@ -120,8 +132,9 @@ struct ReceiptEditorView: View {
                 documentNavigation
                 if let pdf, let document {
                     ReceiptPDFView(
-                        pdf: pdf, text: document, markedRegion: markedRegion, selectedRegion: selectedRegion,
-                        zoom: zoom
+                        pdf: pdf, text: document, markedRegion: markedRegion,
+                        selectedRegion: reviewOnly ? nil : selectedRegion,
+                        zoom: zoom, allowsRegionSelection: !reviewOnly
                     ) {
                         selectedRegion = $0
                     }
@@ -141,10 +154,27 @@ struct ReceiptEditorView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        maskControls
-                        if let selectedRegion { regionControls(selectedRegion) }
-                        if !suggestions.isEmpty { suggestionControls }
+                        if !mask.fields.isEmpty {
+                            Toggle("Unresolved Fields Only", isOn: $reviewOnly)
+                                .help("Shows missing and ambiguous fields for review and correction.")
+                        }
+                        if !reviewOnly {
+                            maskControls
+                            if let selectedRegion { regionControls(selectedRegion) }
+                            if !suggestions.isEmpty { suggestionControls }
+                        }
                         fieldControls
+                        if let totals = result?.totals, !reviewOnly || totals.status != .matched {
+                            totalsControls(totals)
+                        }
+                        if result?.lineItemsMayBeIncomplete == true {
+                            Text("The invoice table may be incomplete.").foregroundStyle(.orange)
+                        }
+                        if let result, !result.lineItems.isEmpty,
+                            !reviewOnly || result.lineItemsMayBeIncomplete
+                        {
+                            itemControls(result.lineItems)
+                        }
                         if let evaluationError {
                             Text(verbatim: evaluationError).foregroundStyle(.secondary).textSelection(
                                 .enabled)
@@ -171,7 +201,11 @@ struct ReceiptEditorView: View {
         }
         .frame(minWidth: 750, minHeight: 530)
         .task(id: currentPDF) { await loadDocument(currentPDF) }
-        .onDisappear { evaluationTask?.cancel() }
+        .onDisappear {
+            evaluationTask?.cancel()
+            comparisonTask?.cancel()
+            maskSuggestionTask?.cancel()
+        }
         .alert("Receipt Data", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: {
@@ -196,11 +230,14 @@ struct ReceiptEditorView: View {
                 }
                 .padding(20)
                 .frame(minWidth: 580, minHeight: 420)
+            case let .comparison(evaluation):
+                ReceiptComparisonView(evaluation: evaluation) { self.sheet = nil }
             case let .correction(draft):
                 ReceiptCorrectionView(name: draft.name, value: draft.value) { value in
                     if currentPDF == draft.source, sourceIdentity == draft.identity {
                         corrections[draft.source, default: SourceCorrections(identity: draft.identity)]
                             .values[draft.field] = value
+                        corrections[draft.source]?.candidates.removeValue(forKey: draft.field)
                         refreshResult()
                     }
                     self.sheet = nil
@@ -217,6 +254,10 @@ struct ReceiptEditorView: View {
                 .help("Adds more receipts from the same business partner to test the same rules.")
             Spacer(minLength: 4)
             if pdfs.count > 1 {
+                Button("Compare PDFs…", action: comparePDFs)
+                    .disabled(comparisonTask != nil || mask.fields.isEmpty)
+                    .help("Counts confirmed, missing, and ambiguous fields across the test PDFs.")
+                if comparisonTask != nil { ProgressView().controlSize(.small) }
                 Button {
                     showPDF(at: currentIndex - 1)
                 } label: {
@@ -249,6 +290,10 @@ struct ReceiptEditorView: View {
             seen.insert($0.resolvingSymlinksInPath()).inserted
         }
         guard !newPDFs.isEmpty else { return }
+        guard pdfs.count + newPDFs.count <= ReceiptBatch.maximumTestDocuments else {
+            error = NSLocalizedString("Select at most 50 test PDFs.", comment: "")
+            return
+        }
         let firstNewIndex = pdfs.count
         testPDFs.append(contentsOf: newPDFs)
         showPDF(at: firstNewIndex)
@@ -291,6 +336,29 @@ struct ReceiptEditorView: View {
                 }
                 if let maskURL {
                     Text(verbatim: maskURL.lastPathComponent).font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Suggest Saved Mask…", action: suggestMask)
+                        .disabled(document == nil || maskSuggestionTask != nil)
+                        .help("Compares the current receipt with selected saved JSON masks.")
+                    if maskSuggestionTask != nil { ProgressView().controlSize(.small) }
+                }
+                if let suggestion = maskSuggestion {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: "\(suggestion.mask.partner) · \(suggestion.mask.documentType)")
+                        Text(
+                            String(
+                                format: NSLocalizedString("%lld of %lld fields matched", comment: ""),
+                                Int64(suggestion.matchedCount), Int64(suggestion.fieldCount))
+                        ).font(.caption).foregroundStyle(.secondary)
+                        Button("Use Suggested Mask") {
+                            applyMask(suggestion.mask, from: URL(fileURLWithPath: suggestion.path))
+                            maskSuggestion = nil
+                            maskSearchFinished = false
+                        }
+                    }
+                } else if maskSearchFinished {
+                    Text("No unique matching mask found.").font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
                     Button("Load Mask…") {
@@ -402,15 +470,19 @@ struct ReceiptEditorView: View {
     }
 
     private var fieldControls: some View {
-        GroupBox("Fields and Current Results") {
+        let open = Set(result?.fields.filter { $0.status.needsReview }.map(\.id) ?? [])
+        let visible = reviewOnly ? mask.fields.filter { open.contains($0.id) } : mask.fields
+        return GroupBox("Fields and Current Results") {
             VStack(alignment: .leading, spacing: 12) {
-                if mask.fields.isEmpty {
+                if reviewOnly, result != nil, visible.isEmpty {
+                    Text("No unresolved fields.").foregroundStyle(.secondary)
+                } else if mask.fields.isEmpty {
                     Text("Accept a suggestion or select a PDF region to add a field.").foregroundStyle(
                         .secondary)
                 }
-                ForEach(mask.fields) { field in
+                ForEach(visible) { field in
                     fieldRow(field)
-                    if field.id != mask.fields.last?.id { Divider() }
+                    if field.id != visible.last?.id { Divider() }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -421,57 +493,53 @@ struct ReceiptEditorView: View {
     private func fieldRow(_ field: ReceiptField) -> some View {
         let value = result?.fields.first { $0.id == field.id }
         return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                TextField(
-                    "Field Name",
-                    text: Binding(
-                        get: {
-                            mask.fields.first { $0.id == field.id }?.name ?? field.name
-                        },
-                        set: { name in
-                            guard let index = mask.fields.firstIndex(where: { $0.id == field.id }) else {
-                                return
-                            }
-                            mask.fields[index].name = name
-                            refreshResult()
-                        })
-                )
-                .accessibilityLabel("Field Name")
-                .help("Names this result field in the mask and the JSON output.")
-                Button(role: .destructive) {
-                    mask.fields.removeAll { $0.id == field.id }
-                    discardCorrections(for: field.id)
-                    evaluate()
-                } label: {
-                    Image(systemName: "trash").accessibilityLabel("Remove Field")
+            if reviewOnly {
+                Text(verbatim: field.name).fontWeight(.medium)
+            } else {
+                HStack {
+                    TextField(
+                        "Field Name",
+                        text: Binding(
+                            get: {
+                                mask.fields.first { $0.id == field.id }?.name ?? field.name
+                            },
+                            set: { name in
+                                guard let index = mask.fields.firstIndex(where: { $0.id == field.id }) else {
+                                    return
+                                }
+                                mask.fields[index].name = name
+                                refreshResult()
+                            })
+                    )
+                    .accessibilityLabel("Field Name")
+                    .help("Names this result field in the mask and the JSON output.")
+                    Button(role: .destructive) {
+                        mask.fields.removeAll { $0.id == field.id }
+                        discardCorrections(for: field.id)
+                        evaluate()
+                    } label: {
+                        Image(systemName: "trash").accessibilityLabel("Remove Field")
+                    }
+                    .help("Remove Field")
                 }
-                .help("Remove Field")
+                Text(ruleDescription(field.rule)).font(.caption).foregroundStyle(.secondary)
             }
-            Text(ruleDescription(field.rule)).font(.caption).foregroundStyle(.secondary)
             if let value {
                 Text(verbatim: value.value ?? "—")
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .onTapGesture {
-                        if value.status != .ambiguous { mark(value.sources) }
+                        if value.status != .ambiguous || value.value != nil { mark(selectedSources(for: value)) }
                     }
                 HStack {
                     Text(statusDescription(value.status)).font(.caption).foregroundStyle(.secondary)
-                    if !value.sources.isEmpty, value.status != .ambiguous {
+                    if !value.sources.isEmpty, value.status != .ambiguous || value.value != nil {
                         Button {
-                            mark(value.sources)
+                            mark(selectedSources(for: value))
                         } label: {
                             Label("Show Source", systemImage: "scope")
                         }
                         .buttonStyle(.link)
-                    }
-                    if value.sources.count > 1, value.status == .ambiguous {
-                        Menu("Show Source") {
-                            ForEach(Array(value.sources.enumerated()), id: \.offset) { _, source in
-                                Button("\(source.page + 1) · \(source.text)") { mark([source]) }
-                            }
-                        }
-                        .controlSize(.small)
                     }
                     Spacer()
                     Button("Correct Value…") {
@@ -482,6 +550,30 @@ struct ReceiptEditorView: View {
                                 name: value.name, value: value.value ?? ""))
                     }
                     .help("Changes the value for this receipt only. The mask’s rule stays the same.")
+                }
+                if value.status == .ambiguous, value.value == nil {
+                    ScrollView {
+                        LazyVStack(spacing: 5) {
+                            ForEach(value.sources.indices, id: \.self) { index in
+                                let source = value.sources[index]
+                                HStack {
+                                    Button {
+                                        mark([source])
+                                    } label: {
+                                        Label("\(source.page + 1) · \(source.text)", systemImage: "scope")
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
+                                    .buttonStyle(.link)
+                                    .help("Highlights this candidate on its PDF page.")
+                                    Spacer(minLength: 4)
+                                    Button("Use Value") { chooseCandidate(value, index: index) }
+                                        .accessibilityLabel(Text("Use Value: \(source.text)"))
+                                        .help("Uses this source value for the current receipt.")
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: CGFloat(min(value.sources.count, 6) * 28))
                 }
                 if let diagnostic = value.diagnostic {
                     Text(verbatim: diagnostic).font(.caption).foregroundStyle(.secondary).textSelection(
@@ -515,6 +607,10 @@ struct ReceiptEditorView: View {
         isLoading = true
         loadError = nil
         evaluationTask?.cancel()
+        maskSuggestionTask?.cancel()
+        maskSuggestionTask = nil
+        maskSuggestion = nil
+        maskSearchFinished = false
         evaluationError = nil
         document = nil
         pdf = nil
@@ -535,6 +631,7 @@ struct ReceiptEditorView: View {
             if let initialMask = input.initialMask {
                 mask = initialMask
                 maskURL = input.mask
+                reviewOnly = true
             } else if let maskURL = input.mask {
                 loadMask(maskURL)
             }
@@ -638,6 +735,7 @@ struct ReceiptEditorView: View {
     private func discardCorrections(for field: UUID) {
         for source in Array(corrections.keys) {
             corrections[source]?.values.removeValue(forKey: field)
+            corrections[source]?.candidates.removeValue(forKey: field)
         }
     }
 
@@ -664,6 +762,9 @@ struct ReceiptEditorView: View {
     private func refreshResult() {
         guard var evaluated = rawResult?.withMetadata(from: mask) else { return }
         if let corrected = corrections[currentPDF], corrected.identity == sourceIdentity {
+            for (field, index) in corrected.candidates {
+                evaluated.selectCandidate(field: field, index: index)
+            }
             for (field, value) in corrected.values { evaluated.correct(field: field, value: value) }
         }
         result = evaluated
@@ -671,14 +772,162 @@ struct ReceiptEditorView: View {
 
     private func loadMask(_ url: URL) {
         do {
-            mask = try ReceiptMask.load(from: url)
-            maskURL = url
-            corrections = [:]
-            selectedRegion = nil
-            markedRegion = nil
-            evaluate()
+            applyMask(try ReceiptMask.load(from: url), from: url)
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    private func applyMask(_ saved: ReceiptMask, from url: URL) {
+        let savedRules = Dictionary(uniqueKeysWithValues: saved.fields.map { ($0.id, $0.rule) })
+        for field in mask.fields where savedRules[field.id] != field.rule {
+            discardCorrections(for: field.id)
+        }
+        mask = saved
+        maskURL = url
+        selectedRegion = nil
+        markedRegion = nil
+        evaluate()
+    }
+
+    private func selectedSources(for value: ReceiptValue) -> [ReceiptEvidence] {
+        if let index = value.selectedSource, value.sources.indices.contains(index) {
+            return [value.sources[index]]
+        }
+        return value.sources
+    }
+
+    private func chooseCandidate(_ value: ReceiptValue, index: Int) {
+        guard let sourceIdentity, value.status == .ambiguous, value.sources.indices.contains(index) else {
+            return
+        }
+        corrections[currentPDF, default: SourceCorrections(identity: sourceIdentity)].candidates[value.id] =
+            index
+        corrections[currentPDF]?.values.removeValue(forKey: value.id)
+        mark([value.sources[index]])
+        refreshResult()
+    }
+
+    private func suggestMask() {
+        guard let document else { return }
+        let candidates = ReceiptFilePanels.open(.json, title: "Choose Saved Masks", multiple: true)
+        guard !candidates.isEmpty else { return }
+        maskSuggestion = nil
+        maskSearchFinished = false
+        maskSuggestionTask = Task {
+            defer { if !Task.isCancelled { maskSuggestionTask = nil } }
+            do {
+                let suggestion = try await Self.runWorker {
+                    try ReceiptBatch.suggestMask(for: document, candidates: candidates)
+                }
+                guard !Task.isCancelled else { return }
+                maskSuggestion = suggestion
+                maskSearchFinished = true
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func comparePDFs() {
+        let sources = pdfs
+        let draft = mask
+        comparisonTask = Task {
+            defer { comparisonTask = nil }
+            do {
+                let evaluation = try await Self.runWorker {
+                    try ReceiptBatch.evaluate(inputs: sources, mask: draft)
+                }
+                guard !Task.isCancelled, sources == pdfs, draft == mask else { return }
+                sheet = .comparison(evaluation)
+            } catch {
+                if !Task.isCancelled, sources == pdfs, draft == mask {
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func totalsControls(_ totals: ReceiptTotals) -> some View {
+        GroupBox("Invoice Totals") {
+            VStack(alignment: .leading, spacing: 5) {
+                totalSource("Net", evidence: totals.net, candidates: totals.candidates?.net)
+                totalSource("Tax", evidence: totals.tax, candidates: totals.candidates?.tax)
+                totalSource("Gross", evidence: totals.gross, candidates: totals.candidates?.gross)
+                switch totals.status {
+                case .matched: Text("Net plus tax equals gross.")
+                case .mismatch: Text("Net plus tax differs from gross.").foregroundStyle(.orange)
+                case .incomplete:
+                    Text("The printed totals could not all be identified.").foregroundStyle(.secondary)
+                case .ambiguous: Text("The printed totals are ambiguous.").foregroundStyle(.orange)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 5)
+        }
+    }
+
+    private func totalSource(
+        _ label: LocalizedStringKey, evidence: ReceiptEvidence?, candidates: [ReceiptEvidence]?
+    ) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            if let evidence {
+                Button {
+                    mark([evidence])
+                } label: {
+                    Label(evidence.text, systemImage: "scope")
+                }
+                .buttonStyle(.link).help("Show Source")
+            } else if let candidates {
+                Menu("Show Source") {
+                    ForEach(candidates.indices, id: \.self) { index in
+                        let candidate = candidates[index]
+                        Button("\(candidate.page + 1) · \(candidate.text)") { mark([candidate]) }
+                    }
+                }.controlSize(.small)
+            } else {
+                Text("—").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func itemControls(_ items: [ReceiptLineItem]) -> some View {
+        GroupBox("Invoice Line Items") {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Description").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Quantity").frame(width: 55, alignment: .trailing)
+                    Text("Price").frame(width: 68, alignment: .trailing)
+                    Text("Amount").frame(width: 68, alignment: .trailing)
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        ForEach(items.indices, id: \.self) { index in
+                            let item = items[index]
+                            HStack(alignment: .top) {
+                                Button {
+                                    mark(item.sources)
+                                } label: {
+                                    Text(
+                                        verbatim: [item.position, item.description].compactMap { $0 }.joined(
+                                            separator: " · "))
+                                }
+                                .buttonStyle(.link).help("Show Source")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(verbatim: item.quantity ?? "—").frame(width: 55, alignment: .trailing)
+                                Text(verbatim: item.unitPrice ?? "—").frame(width: 68, alignment: .trailing)
+                                Text(verbatim: item.amount).frame(width: 68, alignment: .trailing)
+                            }
+                            .font(.caption.monospacedDigit())
+                        }
+                    }
+                }
+                .frame(maxHeight: 180)
+            }
+            .padding(.top, 5)
         }
     }
 

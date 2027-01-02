@@ -220,6 +220,9 @@ internal sealed partial class ReceiptEditorWindow
         }
         foreach (var field in mask.Fields)
         {
+            if (reviewOnly && values.TryGetValue(field.Id, out var current)
+                && current.Status is not ("ambiguous" or "missing"))
+                continue;
             if (fieldsPanel.Children.Count > 0)
                 Add(fieldsPanel, new Separator(), 8);
             var group = new StackPanel();
@@ -263,6 +266,8 @@ internal sealed partial class ReceiptEditorWindow
             valuesPanels.Add(field.Id, value);
             Add(fieldsPanel, group, 6);
         }
+        if (reviewOnly && fieldsPanel.Children.Count == 0)
+            Add(fieldsPanel, Text(T("All fields have been reviewed.", "Alle Felder sind geprüft."), Appearance.SecondaryKey));
         RenderValues();
     }
 
@@ -288,26 +293,12 @@ internal sealed partial class ReceiptEditorWindow
             var row = Wrap(Text(TranslateStatus(value.Status), color, 11));
             if (value.Sources.Length > 0)
             {
-                if (value.Status == "ambiguous" && value.Sources.Length > 1)
-                {
-                    var reveal = Button(T("Show Source", "Fundstelle zeigen"), () => { }, "receiptShowSource");
-                    reveal.Click += (_, _) =>
-                    {
-                        var menu = new ContextMenu { PlacementTarget = reveal, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-                        foreach (var source in value.Sources)
-                        {
-                            var item = new MenuItem { Header = $"{source.Page + 1} · {source.Text}" };
-                            item.Click += async (_, _) => await ShowEvidenceAsync([source]);
-                            menu.Items.Add(item);
-                        }
-                        reveal.ContextMenu = menu;
-                        menu.IsOpen = true;
-                    };
-                    row.Children.Add(reveal);
-                }
-                else
-                    row.Children.Add(AsyncButton(T("Show Source", "Fundstelle zeigen"),
-                        () => ShowEvidenceAsync(value.Sources), "receiptShowSource"));
+                var evidence = value.SelectedSource is int selected && selected >= 0 && selected < value.Sources.Length
+                    ? [value.Sources[selected]] : value.Sources;
+                row.Children.Add(AsyncButton(T("Show Source", "Fundstelle zeigen"),
+                    () => ShowEvidenceAsync(evidence), "receiptShowSource"));
+                if (value.Status == "ambiguous" && value.Value == null)
+                    Add(panel, CandidateChoices(field, value), 7);
             }
             row.Children.Add(Button(T("Correct Value…", "Wert korrigieren…"), () => Correct(field, value), "receiptCorrectValue",
                 T("Applies to this receipt. The extraction rule stays the same.",
@@ -316,6 +307,40 @@ internal sealed partial class ReceiptEditorWindow
             if (value.Diagnostic is { Length: > 0 } diagnostic)
                 Add(panel, Text(diagnostic, color, 11), 3);
         }
+    }
+
+    private FrameworkElement CandidateChoices(ReceiptField field, ReceiptValue value)
+    {
+        var choices = new StackPanel();
+        var labels = value.Sources.Select(source => T($"Page {source.Page + 1} · {source.Text}",
+            $"Seite {source.Page + 1} · {source.Text}")).ToArray();
+        var picker = new ComboBox { ItemsSource = labels, SelectedIndex = 0 };
+        AutomationProperties.SetName(picker, T($"Candidates for {field.Name}", $"Kandidaten für {field.Name}"));
+        AutomationProperties.SetAutomationId(picker, "receiptCandidates");
+        var identity = Identity;
+        var document = SourcePath;
+        int capturedRevision = revision;
+        var show = AsyncButton(T("Show Candidate", "Kandidat zeigen"), () => picker.SelectedIndex < 0
+            ? Task.CompletedTask : ShowEvidenceAsync([value.Sources[picker.SelectedIndex]]), "receiptShowCandidate");
+        var use = Button(T("Use Candidate", "Kandidat übernehmen"), () =>
+        {
+            if (picker.SelectedIndex < 0 || identity == null || Identity != identity || SourcePath != document
+                || revision != capturedRevision)
+                return;
+            if (!candidateSelections.TryGetValue(document, out var selections))
+            {
+                selections = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                candidateSelections.Add(document, selections);
+            }
+            selections[field.Id] = picker.SelectedIndex;
+            if (corrections.TryGetValue(document, out var edits))
+                edits.Remove(field.Id);
+            Changed();
+        }, "receiptUseCandidate", T("Chooses this detected value for the current receipt.",
+            "Übernimmt diesen gefundenen Wert für den aktuellen Beleg."));
+        Add(choices, picker);
+        Add(choices, Wrap(show, use), 4);
+        return choices;
     }
 
     private async Task ShowEvidenceAsync(ReceiptEvidence[] evidence)
@@ -363,6 +388,8 @@ internal sealed partial class ReceiptEditorWindow
             corrections.Add(source, edits);
         }
         edits[field.Id] = input.Text;
+        if (candidateSelections.TryGetValue(source, out var selections))
+            selections.Remove(field.Id);
         Changed();
     }
 
@@ -370,6 +397,8 @@ internal sealed partial class ReceiptEditorWindow
     {
         foreach (var edits in corrections.Values)
             edits.Remove(id);
+        foreach (var selections in candidateSelections.Values)
+            selections.Remove(id);
     }
 
     private string TranslateKind(string kind) => kind switch

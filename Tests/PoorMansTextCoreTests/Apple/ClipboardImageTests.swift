@@ -163,7 +163,7 @@ final class ClipboardImageTests: XCTestCase {
         let model = AppModel(defaults: .isolatedForAppTest())
         model.pasteRichText(from: pasteboard); try await finish(model)
         let path = try XCTUnwrap(model.selectedResult?.outputDirectory)
-        model.copyMarkdown(to: pasteboard)
+        await model.copyMarkdown(to: pasteboard)
         let text = try XCTUnwrap(pasteboard.string(forType: .string))
         XCTAssertTrue(text.contains("ALPHA")); XCTAssertTrue(text.contains("7129"))
         XCTAssertFalse(text.contains("![")); XCTAssertFalse(text.contains("images/image01"))
@@ -178,13 +178,13 @@ final class ClipboardImageTests: XCTestCase {
         model.settings.values.outputLayout = .textbundle
         pasteboard.setData(data, forType: .png)
         model.pasteRichText(from: pasteboard); try await finish(model)
-        model.copyMarkdown(to: pasteboard)
+        await model.copyMarkdown(to: pasteboard)
         XCTAssertEqual(pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), "ALPHA 7129")
         model.reset(); model.settings.values.imageTextRecognition = .disabled
         pasteboard.clearContents(); pasteboard.setData(data, forType: .png)
         model.pasteRichText(from: pasteboard); try await finish(model)
         let draft = try XCTUnwrap(model.clipboardDraft), change = pasteboard.changeCount
-        model.copyMarkdown(to: pasteboard)
+        await model.copyMarkdown(to: pasteboard)
         XCTAssertTrue(model.clipboardDraft === draft)
         XCTAssertEqual(pasteboard.changeCount, change)
         XCTAssertEqual(pasteboard.data(forType: .png), data)

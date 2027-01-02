@@ -1,7 +1,7 @@
 import Foundation
 import PoorMansTextCore
 
-/// Prüft beim App-Start, ob Pandoc fehlt, und installiert es auf Wunsch über
+/// Prüft auf Anforderung, ob Pandoc fehlt, und installiert es auf Wunsch über
 /// Homebrew. Der Konvertierungskern selbst installiert nie etwas; dieses
 /// Angebot ist bewusst Aufgabe der App.
 public enum PandocInstaller {
@@ -36,7 +36,7 @@ public enum PandocInstaller {
         candidates.first { fileManager.isExecutableFile(atPath: $0.path) }
     }
 
-    /// Entscheidet, ob und was beim Start angeboten wird. `nil` heißt: nichts
+    /// Entscheidet, ob und was bei Bedarf angeboten wird. `nil` heißt: nichts
     /// anzeigen — Pandoc ist da oder der Nutzer hat dauerhaft abgelehnt.
     public static func offer(
         pandocIsAvailable: Bool,

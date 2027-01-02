@@ -28,10 +28,13 @@ public sealed partial class MainWindow
 
     partial void AddClipboardTools(StackPanel panel)
     {
-        var paste = AsyncButton(T("Paste Text or Image", "Text oder Bild einfügen"), PasteClipboardAsync,
+        var paste = AsyncButton(T("Paste Formatted Text or Image", "Formatierten Text oder Bild einfügen"), PasteClipboardAsync,
             "pasteTextOrImage", T("Convert a clipboard selection and open a temporary draft.",
                 "Eine Auswahl aus der Zwischenablage umwandeln und als Entwurf öffnen."));
-        var actions = CenterRow(paste);
+        var literalPaste = AsyncButton(T("Paste Plain Text", "Klartext einfügen"), PasteLiteralClipboardAsync,
+            "pasteLiteralText", T("Copies text literally, including Markdown punctuation and links.",
+                "Übernimmt Text wörtlich, auch Markdown-Zeichen und Links."));
+        var actions = CenterRow(paste, literalPaste);
         if (clipboardDraft != null)
             actions.Children.Add(ActionButton(T("Open Clipboard Draft", "Zwischenablage-Entwurf öffnen"),
                 ShowClipboardDraft, "openClipboardDraft"));
@@ -57,11 +60,13 @@ public sealed partial class MainWindow
         });
         edit.Items.Add(paste);
         edit.Items.Add(import);
+        var literalImport = MenuAction(T("Paste _Plain Text", "_Klartext einfügen"), "", PasteLiteralClipboardAsync);
+        edit.Items.Add(literalImport);
         edit.Items.Add(openDraft);
         edit.SubmenuOpened += (_, _) =>
         {
             paste.IsEnabled = FocusedPasteTarget() != null || CanOpen;
-            import.IsEnabled = CanOpen;
+            import.IsEnabled = literalImport.IsEnabled = CanOpen;
             openDraft.IsEnabled = CanOpen && clipboardDraft != null;
         };
         menu.Items.Add(edit);
@@ -131,7 +136,11 @@ public sealed partial class MainWindow
         return new ClipboardOptions(arguments.ToArray(), frozen.Textbundle, frozen.Destination);
     }
 
-    private async Task PasteClipboardAsync()
+    private Task PasteClipboardAsync() => ConvertClipboardDraftAsync(literal: false);
+
+    private Task PasteLiteralClipboardAsync() => ConvertClipboardDraftAsync(literal: true);
+
+    private async Task ConvertClipboardDraftAsync(bool literal)
     {
         if (!CanOpen)
             return;
@@ -146,12 +155,14 @@ public sealed partial class MainWindow
         ClipboardDirectory? temporaryResult = null;
         string? failure = null;
         ClipboardDraft? prepared = null;
+        SwitchWorkspace(false);
+        ShowDropPanel();
         using var run = BeginClipboardRun(
             dropContent, T("Converting Clipboard…", "Zwischenablage wird umgewandelt…"),
             T("Reading clipboard…", "Zwischenablage wird gelesen…"));
         try
         {
-            var source = await ClipboardSnapshot.ReadAsync(run.Token);
+            var source = await ClipboardSnapshot.ReadAsync(run.Token, literal);
             run.Token.ThrowIfCancellationRequested();
             temporaryResult = new ClipboardDirectory();
             string output = Path.Combine(temporaryResult.Path, OutputName(source.FileName, frozen.Textbundle));
@@ -194,10 +205,7 @@ public sealed partial class MainWindow
             RenderState();
             if (failure != null)
             {
-                var message = CenterText("", Appearance.WarningKey);
-                AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
-                AddSpaced(dropContent, message);
-                Announce(message, failure);
+                ShowError(failure);
             }
         }
     }
@@ -242,6 +250,8 @@ public sealed partial class MainWindow
         string input = await source.MaterializeAsync(temporarySource, run.Token);
         var arguments = new List<string> { "--json", "--progress" };
         arguments.AddRange(frozen.Arguments);
+        if (source.IsLiteralText)
+            arguments.Add("--literal-text");
         arguments.AddRange(["--output", output, "--", input]);
         var response = await Cli.RunAsync(arguments, run.Token, new Progress<string>(line =>
         {
@@ -285,7 +295,9 @@ public sealed partial class MainWindow
             AddSpaced(panel, CenterText(draft.Source.IsImage
                 ? T("Image with Markdown and recognized text when available.",
                     "Bild mit Markdown und erkanntem Text, sofern vorhanden.")
-                : T("Formatted text with Markdown and any included assets.", "Formatierter Text mit Markdown und enthaltenen Anlagen."),
+                : draft.Source.IsLiteralText
+                    ? T("Plain text copied literally.", "Klartext wurde wörtlich übernommen.")
+                    : T("Formatted text with Markdown and any included assets.", "Formatierter Text mit Markdown und enthaltenen Anlagen."),
                 Appearance.SecondaryKey));
             var state = Text(message, Appearance.SecondaryKey);
             AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
@@ -459,8 +471,10 @@ public sealed partial class MainWindow
         ClipboardProblem.Multiple => T("Copy one clipboard item at a time.", "Kopiere jeweils einen Eintrag in die Zwischenablage."),
         ClipboardProblem.Changed => T("The clipboard changed while it was being read. Try again.", "Die Zwischenablage hat sich beim Lesen geändert. Versuche es erneut."),
         ClipboardProblem.TooLarge => T("The clipboard representation exceeds 64 MiB.", "Die Zwischenablage enthält mehr als 64 MiB."),
-        ClipboardProblem.PlainText => T("The clipboard contains plain text. Copy formatted text or an encoded image.",
-            "Die Zwischenablage enthält Klartext. Kopiere formatierten Text oder ein kodiertes Bild."),
+        ClipboardProblem.PlainText => T("The clipboard contains plain text. Choose Paste Plain Text to copy it literally.",
+            "Die Zwischenablage enthält Klartext. Wähle Klartext einfügen, um ihn wörtlich zu übernehmen."),
+        ClipboardProblem.NoLiteralText => T("The clipboard has no Unicode plain text.",
+            "Die Zwischenablage enthält keinen Unicode-Klartext."),
         ClipboardProblem.FlatRtfd => T("The clipboard RTFD package is invalid or uses an unsupported container layout.",
             "Das RTFD-Paket der Zwischenablage ist ungültig oder verwendet einen nicht unterstützten Paketaufbau."),
         ClipboardProblem.Invalid => T("The preferred clipboard representation is invalid.", "Die bevorzugte Darstellung der Zwischenablage ist ungültig."),

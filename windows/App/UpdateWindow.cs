@@ -83,7 +83,6 @@ public sealed partial class MainWindow
 
     internal async Task CheckUpdatesAsync(bool automatic)
     {
-        var now = DateTimeOffset.UtcNow;
         if (checking != null)
         {
             // Eine manuelle Suche während des Startchecks verwendet dessen Ergebnis.
@@ -103,7 +102,7 @@ public sealed partial class MainWindow
         manualCheck = !automatic;
         try
         {
-            bool reserved = preferences.ReserveUpdateCheck(automatic, now);
+            bool reserved = preferences.ReserveUpdateCheck(automatic);
             if (automaticUpdateItem != null)
                 automaticUpdateItem.IsChecked = preferences.AutomaticUpdates;
             if (!reserved)

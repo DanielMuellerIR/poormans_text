@@ -22,6 +22,7 @@ public sealed partial class MainWindow
     private bool HasUnsavedProfileChanges => selectedProfile != null
         && loadedProfileOptions?.HasSameProfileOptions(Options) != true;
     private TextBlock? profileNotice;
+    private Button? resetProfile;
     private string? profileLoadError;
     private string? unresolvedProfile;
     private string UnresolvedProfileMessage => T(
@@ -54,6 +55,7 @@ public sealed partial class MainWindow
                     selectedProfile = stored;
                     unresolvedProfile = null;
                     options.Content = BuildOptions();
+                    RefreshQuickSettings();
                 }
             }
         }
@@ -70,7 +72,9 @@ public sealed partial class MainWindow
         selectedProfile = null;
         loadedProfileOptions = null;
         unresolvedProfile = preferences.ProfileName = preferences.ProfileRevision = preferences.PreviousDestination = null;
+        preferences.ProfileHasDestination = false;
         options.Content = BuildOptions();
+        RefreshQuickSettings();
         OptionsChanged();
         BuildProfileRow();
     }
@@ -87,6 +91,15 @@ public sealed partial class MainWindow
         manage.Padding = new Thickness(7, 0, 7, 0);
         DockPanel.SetDock(manage, Dock.Right);
         row.Children.Add(manage);
+        resetProfile = ActionButton(T("Reset Changes", "Änderungen zurücksetzen"), ResetLoadedProfile,
+            "resetProfileOptions", T("Restores the saved conversion options of this profile.",
+                "Stellt die gespeicherten Konvertierungsoptionen dieses Profils wieder her."));
+        resetProfile.SetResourceReference(StyleProperty, "PmtMainAction");
+        resetProfile.Margin = new Thickness(8, 0, 0, 0);
+        resetProfile.MinHeight = resetProfile.Height = 21;
+        resetProfile.FontSize = CompactFontSize;
+        DockPanel.SetDock(resetProfile, Dock.Right);
+        row.Children.Add(resetProfile);
         var entries = profileList.Select(entry => (entry.Name, entry.Name))
             .Prepend(("", T("Current settings", "Aktuelle Einstellungen"))).ToArray();
         if (unresolvedProfile != null)
@@ -114,6 +127,8 @@ public sealed partial class MainWindow
     {
         if (profileNotice == null)
             return;
+        if (resetProfile != null)
+            resetProfile.Visibility = HasUnsavedProfileChanges ? Visibility.Visible : Visibility.Collapsed;
         var messages = new List<string>();
         if (unresolvedProfile != null)
             messages.Add(UnresolvedProfileMessage);
@@ -128,7 +143,102 @@ public sealed partial class MainWindow
         if (profileLoadError != null)
             messages.Add(profileLoadError);
         profileNotice.Text = string.Join(Environment.NewLine, messages);
+        profileNotice.ToolTip = messages.Count > 0 ? profileNotice.Text : null;
+        profileNotice.MaxHeight = 43;
         profileNotice.Visibility = messages.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ResetLoadedProfile()
+    {
+        if (selectedProfile is not { } profile || loadedProfileOptions == null)
+            return;
+        Options.ApplyProfile(profile.Data.Field("options"));
+        options.Content = BuildOptions();
+        RefreshQuickSettings();
+        OptionsChanged();
+    }
+
+    private void CompareProfile(ProfileEntry profile, Window owner)
+    {
+        var stored = Options with { };
+        stored.ApplyProfile(profile.Data.Field("options"));
+        var current = Options;
+        string YesNo(bool value) => value ? T("Yes", "Ja") : T("No", "Nein");
+        string Enabled(string value) => value switch
+        {
+            "off" => T("Off", "Aus"),
+            "always" => T("Always", "Immer"),
+            "auto" => T("Automatic", "Automatisch"),
+            _ => T("On", "An"),
+        };
+        string Tables(string value) => value == "tsv" ? T("Tab-separated text", "Tabgetrennter Text") : T("Markdown", "Markdown");
+        string Changes(string value) => value switch
+        {
+            "mark" => T("Mark", "Markieren"), "reject" => T("Reject", "Ablehnen"), _ => T("Accept", "Annehmen"),
+        };
+        string Method(string value) => value == "structured" ? T("Structured", "Strukturiert") : T("Standard", "Standard");
+        string Order(string value) => value == "legacy" ? T("Legacy", "Bisherig") : T("Automatic", "Automatisch");
+        string Output(bool value) => value ? "Textbundle" : T("Markdown folder", "Markdown-Ordner");
+        (string Label, string Saved, string Current, Action Apply)[] values =
+        [
+            (T("Tables", "Tabellen"), Tables(stored.Spreadsheet), Tables(current.Spreadsheet), () => current.Spreadsheet = stored.Spreadsheet),
+            (T("DOCX text changes", "DOCX-Textänderungen"), Changes(stored.DocxChanges), Changes(current.DocxChanges), () => current.DocxChanges = stored.DocxChanges),
+            (T("Image OCR", "Texterkennung in Bildern"), Enabled(stored.ImageOcr), Enabled(current.ImageOcr), () => current.ImageOcr = stored.ImageOcr),
+            (T("PDF OCR", "PDF-Texterkennung"), Enabled(stored.PdfOcr), Enabled(current.PdfOcr), () => current.PdfOcr = stored.PdfOcr),
+            (T("OCR method", "OCR-Methode"), Method(stored.OcrMethod), Method(current.OcrMethod), () => current.OcrMethod = stored.OcrMethod),
+            (T("OCR languages", "OCR-Sprachen"), stored.OcrLanguages, current.OcrLanguages, () => current.OcrLanguages = stored.OcrLanguages),
+            (T("PDF text order", "PDF-Textreihenfolge"), Order(stored.PdfLayout), Order(current.PdfLayout), () => current.PdfLayout = stored.PdfLayout),
+            (T("Remove repeated headers and footers", "Wiederkehrende Kopf- und Fußzeilen entfernen"),
+                YesNo(stored.RemoveHeaders), YesNo(current.RemoveHeaders), () => current.RemoveHeaders = stored.RemoveHeaders),
+            (T("Join PDF word breaks", "PDF-Worttrennungen verbinden"), YesNo(stored.Dehyphenate), YesNo(current.Dehyphenate), () => current.Dehyphenate = stored.Dehyphenate),
+            (T("Include presentation notes", "Vortragsnotizen übernehmen"), YesNo(stored.IncludeNotes), YesNo(current.IncludeNotes), () => current.IncludeNotes = stored.IncludeNotes),
+            (T("Record source locations", "Quellpositionen erfassen"), YesNo(stored.SourceMap), YesNo(current.SourceMap), () => current.SourceMap = stored.SourceMap),
+            (T("Write conversion report", "Konvertierungsbericht schreiben"), YesNo(stored.Report), YesNo(current.Report), () => current.Report = stored.Report),
+            (T("Add metadata block", "Metadatenblock hinzufügen"), YesNo(stored.Frontmatter), YesNo(current.Frontmatter), () => current.Frontmatter = stored.Frontmatter),
+            (T("Output", "Ausgabe"), Output(stored.Textbundle), Output(current.Textbundle), () => current.Textbundle = stored.Textbundle),
+        ];
+        var panel = new DockPanel { Margin = new Thickness(18) };
+        var dialog = Dialog(T("Compare Profile", "Profil vergleichen"), 620, 420, panel);
+        dialog.Owner = owner;
+        AutomationProperties.SetAutomationId(dialog, "profileComparisonWindow");
+        var close = ActionButton(T("Done", "Fertig"), dialog.Close, "closeProfileComparison");
+        close.IsCancel = true;
+        close.HorizontalAlignment = HorizontalAlignment.Right;
+        DockPanel.SetDock(close, Dock.Bottom);
+        panel.Children.Add(close);
+        var rows = new StackPanel();
+        panel.Children.Add(new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        rows.Children.Add(Text(profile.Name, size: 15, weight: FontWeights.SemiBold));
+        var differences = values.Where(value => value.Saved != value.Current).ToArray();
+        if (differences.Length == 0)
+            AddSpaced(rows, Text(T("Saved conversion options match current settings.",
+                "Die gespeicherten Konvertierungsoptionen entsprechen den aktuellen Einstellungen.")));
+        foreach (var difference in differences)
+        {
+            string saved = difference.Saved.Length == 0 ? T("Automatic", "Automatisch") : difference.Saved;
+            string changed = difference.Current.Length == 0 ? T("Automatic", "Automatisch") : difference.Current;
+            AddSpaced(rows, Text(difference.Label, weight: FontWeights.SemiBold));
+            var row = new DockPanel();
+            var value = Text(T($"Saved: {saved} · Current: {changed}", $"Gespeichert: {saved} · Aktuell: {changed}"),
+                Appearance.SecondaryKey);
+            var apply = ActionButton(T("Use Saved Value", "Wert übernehmen"), () =>
+            {
+                difference.Apply();
+                options.Content = BuildOptions();
+                RefreshQuickSettings();
+                OptionsChanged();
+                value.Text = saved;
+                row.Children.RemoveAt(0);
+            }, "useProfileValue" + rows.Children.Count,
+                T("Apply only this value to the current settings.", "Nur diesen Wert in die aktuellen Einstellungen übernehmen."));
+            AutomationProperties.SetName(apply, T($"Use saved value for {difference.Label}",
+                $"Gespeicherten Wert für {difference.Label} übernehmen"));
+            DockPanel.SetDock(apply, Dock.Right);
+            row.Children.Add(apply);
+            row.Children.Add(value);
+            AddSpaced(rows, row, 3);
+        }
+        dialog.ShowDialog();
     }
 
     private async Task RefreshProfilesAsync()
@@ -187,6 +297,7 @@ public sealed partial class MainWindow
             Options.ApplyProfile(optionsData);
             loadedProfileOptions = Options with { };
             options.Content = BuildOptions();
+            RefreshQuickSettings();
             OptionsChanged();
         }
         catch (Exception error) when (IsOperationError(error))
@@ -333,10 +444,11 @@ public sealed partial class MainWindow
             T("Replaces the selected profile’s options with the current settings.",
                 "Übernimmt die aktuellen Einstellungen in das ausgewählte Profil."));
         var reload = Command(T("Reload Profile", "Profil neu laden"), "profileReload");
+        var compare = Command(T("Compare with Current…", "Mit aktuellen Einstellungen vergleichen…"), "profileCompare");
         var remove = Command(T("Delete…", "Löschen…"), "profileDelete");
         var unbind = Command(T("Use Current Settings Without Binding", "Aktuelle Einstellungen ohne Bindung verwenden"),
             "clearProfileBinding", T("Leaves the saved profile unchanged.", "Das gespeicherte Profil bleibt unverändert."));
-        AddButtons(details, replace, reload, remove, unbind);
+        AddButtons(details, replace, reload, compare, remove, unbind);
         AddSpaced(body, DialogAppearance.Divider(), 14);
         var placeholder = T("New profile name", "Neuer Profilname");
         var nameBox = Entry("", "newProfileName", placeholder);
@@ -388,7 +500,7 @@ public sealed partial class MainWindow
             var entry = list.SelectedItem as ProfileEntry;
             body.IsEnabled = close.IsEnabled = !busy;
             details.Visibility = entry == null ? Visibility.Collapsed : Visibility.Visible;
-            export.IsEnabled = remove.IsEnabled = reload.IsEnabled = entry != null;
+            export.IsEnabled = remove.IsEnabled = reload.IsEnabled = compare.IsEnabled = entry != null;
             replace.IsEnabled = HasUnsavedProfileChanges && entry?.Name == selectedProfile?.Name;
             create.IsEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
             duplicate.IsEnabled = create.IsEnabled && entry != null;
@@ -439,6 +551,15 @@ public sealed partial class MainWindow
         {
             if (list.SelectedItem is ProfileEntry entry)
                 await Perform(() => ChangeProfileAsync(entry.Name, dialog), entry.Name);
+        };
+        compare.Click += async (_, _) =>
+        {
+            if (list.SelectedItem is ProfileEntry entry)
+                await Perform(async () =>
+                {
+                    if (await ReadProfileAsync(entry.Name, dialog) is { } stored)
+                        CompareProfile(stored, dialog);
+                }, entry.Name);
         };
         unbind.Click += async (_, _) => await Perform(() => ChangeProfileAsync("", dialog));
         var exampleMenu = new ContextMenu { PlacementTarget = examples,
@@ -604,6 +725,7 @@ public sealed partial class MainWindow
         unresolvedProfile = null;
         loadedProfileOptions = Options.AcceptSavedProfile(saved.Data.Field("options"));
         options.Content = BuildOptions();
+        RefreshQuickSettings();
         OptionsChanged();
 
         bool SameBinding(JsonElement data, string field)

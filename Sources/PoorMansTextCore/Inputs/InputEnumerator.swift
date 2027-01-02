@@ -36,12 +36,35 @@ public struct EnumeratedInput: Equatable, Sendable {
         #endif
     }
 
+    // Die Oberfläche bestätigt sowohl den aufgezählten Pfad als auch sein bei der
+    // Vorprüfung aufgelöstes Ziel: Ein Link und sein Ziel bleiben unterscheidbar,
+    // und ein zwischenzeitlich umgebogener Link wird beim Start abgewiesen.
+    package static func planInputID(_ url: URL, resolvedTarget: String? = nil) -> String {
+        var payload = Data(url.standardizedFileURL.path.utf8)
+        payload.append(0)
+        payload.append(contentsOf: (resolvedTarget ?? reportedPath(url)).utf8)
+        return ConversionFileFingerprint.digest(payload)
+    }
+
+    private struct PlanSelection: Decodable { let inputIDs: [String] }
+
     /// Die Wiederholung darf nur aus dem ursprünglichen Auftrag auswählen.
     /// Der erste Fund bestimmt weiter das relative Ziel, auch bei einer Restdatei.
     package static func retrySubset(_ inputs: [Self], matching listURL: URL) throws -> [Self] {
         let data = try VerifiedFileStaging.contents(
             of: listURL, maximumBytes: 16 * 1024 * 1024, describedAs: "the batch retry list",
             followSourceSymlink: false)
+        if let plan = try? JSONDecoder().decode(PlanSelection.self, from: data) {
+            var pending = Set(plan.inputIDs)
+            guard !pending.isEmpty, pending.count == plan.inputIDs.count else {
+                throw ConversionError.fileSystemFailure("The plan selection is empty or ambiguous.")
+            }
+            let subset = inputs.filter { pending.remove(planInputID($0.url)) != nil }
+            guard pending.isEmpty else {
+                throw ConversionError.fileSystemFailure("Some selected inputs are no longer in this batch.")
+            }
+            return subset
+        }
         guard let paths = try? JSONDecoder().decode([String].self, from: data), !paths.isEmpty else {
             throw ConversionError.fileSystemFailure("The batch retry list must contain input paths.")
         }
@@ -79,6 +102,13 @@ public enum InputEnumerationError: LocalizedError, Equatable, Sendable {
     /// Der genannte Ordner ist selbst das Ergebnis einer früheren Umwandlung.
     case earlierResult(URL)
     case fileSystemFailure(URL, String)
+
+    public var inputURL: URL {
+        switch self {
+        case .inputDoesNotExist(let url), .noSupportedDocuments(let url),
+            .earlierResult(let url), .fileSystemFailure(let url, _): return url
+        }
+    }
 
     public var errorDescription: String? {
         switch self {

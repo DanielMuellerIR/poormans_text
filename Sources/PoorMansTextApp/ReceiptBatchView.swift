@@ -17,6 +17,7 @@ struct ReceiptBatchView: View {
     @State private var isCancelling = false
     @State private var completed = 0
     @State private var error: String?
+    @State private var combinedOutput: URL?
 
     private var isRunning: Bool { cancellation != nil }
 
@@ -152,6 +153,21 @@ struct ReceiptBatchView: View {
                     }
                     .disabled(isCancelling)
                 } else {
+                    if let combinedOutput {
+                        Button("Reveal CSV") {
+                            NSWorkspace.shared.activateFileViewerSelecting([combinedOutput])
+                        }
+                        .help(combinedOutput.path)
+                    }
+                    Button("Export Combined CSV…") {
+                        if let output = ReceiptFilePanels.save(
+                            .commaSeparatedText, title: "Export Combined Receipt CSV", name: "receipts.csv")
+                        {
+                            run(csvOutput: output)
+                        }
+                    }
+                    .help("Writes one CSV table for all receipts, including any detected line items.")
+                    .disabled(inputs.isEmpty || loadedMask == nil || pendingDrops > 0)
                     Button("Apply Mask") { run() }
                         .help(
                             "Applies the mask and writes one JSON file per receipt. Existing files are protected."
@@ -296,9 +312,10 @@ struct ReceiptBatchView: View {
         items = [:]
         completed = 0
         wasCancelled = false
+        combinedOutput = nil
     }
 
-    private func run() {
+    private func run(csvOutput: URL? = nil) {
         guard let mask = loadedMask, !inputs.isEmpty, !isRunning, pendingDrops == 0 else { return }
         resetResults()
         let inputs = inputs
@@ -310,23 +327,39 @@ struct ReceiptBatchView: View {
                 cancellation = nil
                 isCancelling = false
             }
+            // Auch bei einem Fehler der gemeinsamen CSV-Ablage müssen alle
+            // vorher gemeldeten PDF-Fehler in der Ansicht angekommen sein.
+            let (events, continuation) = AsyncStream<(Int, ReceiptBatchItem)>.makeStream()
+            let collect = Task { @MainActor in
+                for await (count, item) in events {
+                    guard cancellation === token else { return }
+                    if csvOutput == nil || item.status == .failed { items[item.source] = item }
+                    completed = max(completed, count)
+                }
+            }
             do {
                 let summary = try await Task.detached(priority: .userInitiated) {
-                    try ReceiptBatch.run(
-                        inputs: inputs, mask: mask, outputDirectory: directory, cancellation: token
-                    ) { count, _, item in
-                        Task { @MainActor in
-                            guard cancellation === token else { return }
-                            items[item.source] = item
-                            completed = max(completed, count)
-                        }
+                    defer { continuation.finish() }
+                    let progress: @Sendable (Int, Int, ReceiptBatchItem) -> Void = { count, _, item in
+                        continuation.yield((count, item))
                     }
+                    if let csvOutput {
+                        return try ReceiptBatch.runCSV(
+                            inputs: inputs, mask: mask, output: csvOutput, cancellation: token,
+                            progress: progress)
+                    }
+                    return try ReceiptBatch.run(
+                        inputs: inputs, mask: mask, outputDirectory: directory, cancellation: token,
+                        progress: progress)
                 }.value
+                await collect.value
                 items = Dictionary(
                     summary.items.map { ($0.source, $0) }, uniquingKeysWith: { _, latest in latest })
                 wasCancelled = summary.cancelled
+                combinedOutput = summary.output.map { URL(fileURLWithPath: $0) }
                 completed = summary.items.filter { $0.status != .cancelled }.count
             } catch {
+                await collect.value
                 self.error = error.localizedDescription
             }
         }

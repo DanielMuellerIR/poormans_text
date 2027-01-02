@@ -6,6 +6,7 @@ import PoorMansTextAppSupport
 struct ConversionComparisonPane: View {
     let preview: MarkdownPreview
     let result: ConversionResult
+    let initialDiagnostic: Int?
     @StateObject private var source = ComparisonSourceModel()
     @State private var selectedDiagnostic: Int?
     @State private var location: ConversionLocation?
@@ -16,16 +17,25 @@ struct ConversionComparisonPane: View {
     @State private var zoom: CGFloat = 1
     @State private var navigationRequest = 0
 
-    init(preview: MarkdownPreview, result: ConversionResult) {
+    @State private var resultChanged = false
+    @State private var sections: [ComparisonSection] = []
+    @State private var targetCache: [ConversionLocation: CachedTarget] = [:]
+    @State private var resolvedTarget: ComparisonTarget?
+
+    private struct CachedTarget {
+        let value: ComparisonTarget?
+    }
+
+    init(preview: MarkdownPreview, result: ConversionResult, initialDiagnostic: Int? = nil) {
         self.preview = preview
         self.result = result
+        self.initialDiagnostic = initialDiagnostic
     }
     private var visualSource: Bool { result.format == .pdf || result.format == .image }
+    private var outputVerified: Bool { !resultChanged && preview.matchesExpectedOutput == true }
     private var target: ComparisonTarget? {
-        guard source.isVerified, preview.matchesExpectedOutput == true else { return nil }
-        return ComparisonNavigation.target(for: location, mappings: result.sourceMappings)
+        source.isVerified && outputVerified ? resolvedTarget : nil
     }
-    private var sections: [ComparisonSection] { ComparisonNavigation.sections(result.sourceMappings) }
     private var filtered: [Int] {
         result.diagnostics.indices.filter {
             ComparisonNavigation.matches(result.diagnostics[$0], kind: kind, locationQuery: locationQuery)
@@ -44,7 +54,7 @@ struct ConversionComparisonPane: View {
                 Spacer()
                 Button("Recheck") { source.load(result) }.disabled(source.state == .loading)
             }
-            if preview.matchesExpectedOutput != true {
+            if !outputVerified {
                 Text("The result changed or has no output fingerprint. Position jumps are disabled.")
                     .font(.caption).foregroundStyle(.orange)
             }
@@ -60,16 +70,29 @@ struct ConversionComparisonPane: View {
             diagnostics
         }
         .onAppear { source.load(result) }
+        .task(id: preview.id) {
+            resultChanged = false
+            targetCache = [:]
+            navigate(nil)
+            selectInitialDiagnostic(initialDiagnostic)
+            let mappings = result.sourceMappings
+            let prepared = await Task.detached(priority: .userInitiated) {
+                ComparisonNavigation.sections(mappings)
+            }.value
+            guard !Task.isCancelled else { return }
+            sections = prepared
+        }
+        .onChange(of: initialDiagnostic) { selectInitialDiagnostic($0) }
         .onDisappear { source.stop() }
         .onChange(of: source.state) { state in if state == .verified { navigate(location) } }
         .onChange(of: source.count) { _ in navigate(location) }
         .onChange(of: kind) { _ in
             selectedDiagnostic = nil
-            location = nil
+            navigate(nil)
         }
         .onChange(of: locationQuery) { _ in
             selectedDiagnostic = nil
-            location = nil
+            navigate(nil)
         }
     }
 
@@ -84,7 +107,8 @@ struct ConversionComparisonPane: View {
                 }
             }
             MarkdownPreviewPane(
-                preview: preview, result: result, target: target?.range, targetRequest: navigationRequest)
+                preview: preview, result: result, target: target?.range, targetRequest: navigationRequest,
+                onInvalidated: { resultChanged = true })
             if location != nil || selectedDiagnostic != nil, target == nil {
                 Text("No verified result position is known for this location.").font(.caption)
                     .foregroundStyle(.secondary)
@@ -112,7 +136,7 @@ struct ConversionComparisonPane: View {
                     selectedDiagnostic = nil
                     navigate(value)
                 }
-                .disabled(sections.isEmpty || !source.isVerified || preview.matchesExpectedOutput != true)
+                .disabled(sections.isEmpty || !source.isVerified || !outputVerified)
                 if selectedSection?.sheet != nil {
                     TextField("Cell, e.g. A1", text: $cell).frame(width: 120).onSubmit { navigateCell() }
                     Button("Go") { navigateCell() }.disabled(
@@ -232,11 +256,7 @@ struct ConversionComparisonPane: View {
                                 .secondary)
                             Spacer()
                             Button("Go to location") { navigate(warning.location) }
-                                .disabled(
-                                    !source.isVerified || preview.matchesExpectedOutput != true
-                                        || ComparisonNavigation.target(
-                                            for: warning.location, mappings: result.sourceMappings) == nil
-                                )
+                                .disabled(target == nil)
                         }
                         Text(
                             verbatim: warning.forDisplay(
@@ -265,8 +285,29 @@ struct ConversionComparisonPane: View {
             minWidth: 140, maxWidth: 260)
     }
 
+    private func selectInitialDiagnostic(_ index: Int?) {
+        guard let index, result.diagnostics.indices.contains(index) else { return }
+        if selectedDiagnostic == index {
+            navigate(result.diagnostics[index].location)
+        } else {
+            selectedDiagnostic = index
+        }
+    }
+
     private func navigate(_ location: ConversionLocation?) {
         self.location = location
+        if let location, outputVerified {
+            if let cached = targetCache[location] {
+                resolvedTarget = cached.value
+            } else {
+                let found = ComparisonNavigation.target(for: location, mappings: result.sourceMappings)
+                if targetCache.count == 2_048 { targetCache.removeAll(keepingCapacity: true) }
+                targetCache[location] = CachedTarget(value: found)
+                resolvedTarget = found
+            }
+        } else {
+            resolvedTarget = nil
+        }
         navigationRequest += 1
         guard source.isVerified,
             let number = result.format == .pdf

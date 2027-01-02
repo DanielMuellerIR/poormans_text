@@ -1,6 +1,8 @@
-import PoorMansTextCore
+import AppKit
 import PoorMansTextAppSupport
+import PoorMansTextCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ProfileControls: View {
     @ObservedObject var model: AppModel
@@ -23,36 +25,36 @@ struct ProfileControls: View {
             .sheet(isPresented: $showsManager) { dialogs(manager, active: showsManager) }
     }
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    picker
-                    manageButton
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    picker
-                    manageButton
-                }
+        HStack(spacing: 5) {
+            picker
+                .frame(maxWidth: 300)
+                .accessibilityLabel("Profile")
+            Button {
+                openManager()
+            } label: {
+                Label("Manage Profiles…", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
             }
-            if model.hasUnsavedProfileChanges {
-                Label("Unsaved profile changes", systemImage: "pencil.circle").font(.caption)
-                    .accessibilityIdentifier("profileUnsavedChanges")
-            }
+            .help("Manage Profiles…")
+            .accessibilityIdentifier("manageProfiles")
             if let message = model.profileMessage {
-                Text(verbatim: message).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
-            }
-            if model.selectedProfile?.documentBinding != nil {
-                Text(
-                    "Bound to one document; other files and batch imports require current settings without the binding."
-                )
-                .font(.caption).foregroundStyle(.secondary)
-            }
-            if model.usesExactProfileDestination {
-                Text("The local profile destination is one exact output folder, not a batch destination.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(.orange)
+                    .help(message)
+                    .accessibilityLabel(Text(verbatim: message))
+            } else if model.hasUnsavedProfileChanges {
+                Image(systemName: "pencil.circle")
+                    .foregroundStyle(.secondary)
+                    .help("Unsaved profile changes")
+                    .accessibilityLabel("Unsaved profile changes")
+                    .accessibilityIdentifier("profileUnsavedChanges")
             }
         }
         .disabled(!model.acceptsNewDocuments)
+    }
+    private func openManager() {
+        model.refreshProfiles()
+        showsManager = true
     }
     private func dialogs<V: View>(_ content: V, active: Bool) -> some View {
         content
@@ -118,38 +120,51 @@ struct ProfileControls: View {
             ForEach(model.profiles, id: \.name) { profile in Text(verbatim: profile.name).tag(profile.name) }
         }
         .pickerStyle(.menu).accessibilityIdentifier("conversionProfile")
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private var manageButton: some View {
-        Button("Manage Profiles…") {
-            model.refreshProfiles()
-            showsManager = true
-        }
-        .accessibilityIdentifier("manageProfiles")
     }
     private var manager: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Manage Profiles").font(.headline)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    picker
-                    if model.hasUnsavedProfileChanges {
-                        Text("Unsaved profile changes").font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        picker
+                        Spacer()
+                        Button("Import Profile…", action: importProfile)
+                            .accessibilityIdentifier("importProfile")
+                        if let profile = model.selectedProfile {
+                            Menu("Export Profile") {
+                                Button("Export Portable JSON…") { exportProfile(profile) }
+                                if profile.localTargets != nil {
+                                    Button("Export JSON with Local Paths…") {
+                                        exportProfile(profile, includeLocalTargets: true)
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("exportProfile")
+                        }
+                    }
+                    if let message = model.profileMessage {
+                        Text(verbatim: message).font(.callout).textSelection(.enabled)
                     }
                     if let profile = model.selectedProfile {
-                        Text(verbatim: profile.name).fontWeight(.medium).textSelection(.enabled)
-                        Text(
-                            profile.documentBinding == nil
-                                ? LocalizedStringKey("Reusable options")
-                                : LocalizedStringKey("Options bound to one document")
-                        ).font(.caption).foregroundStyle(.secondary)
-                        if let local = profile.localTargets {
-                            if let destination = local.outputDirectory {
-                                Text(verbatim: destination.path).font(.caption).textSelection(.enabled)
-                            }
-                            if let executable = local.pandocExecutable {
-                                Text(verbatim: executable.path).font(.caption).textSelection(.enabled)
-                            }
+                        ProfileDetailsView(
+                            saved: profile,
+                            current: ConversionProfileOptions(model.conversionOptions),
+                            profiles: model.profiles
+                        ) { option in
+                            attempt { try model.restoreProfileValue(option) }
+                        }
+                        if profile.documentBinding != nil {
+                            Text(
+                                "Bound to one document; other files and batch imports require current settings without the binding."
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if model.usesExactProfileDestination {
+                            Text(
+                                "The local profile destination is one exact output folder, not a batch destination."
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
                         }
                         ViewThatFits(in: .horizontal) {
                             HStack { editButtons }
@@ -184,9 +199,6 @@ struct ProfileControls: View {
                     .font(.caption).foregroundStyle(.secondary)
                     Button("Refresh Profiles") { model.refreshProfiles() }.accessibilityIdentifier(
                         "refreshProfiles")
-                    if let message = model.profileMessage {
-                        Text(verbatim: message).font(.callout).textSelection(.enabled)
-                    }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
@@ -231,6 +243,49 @@ struct ProfileControls: View {
             }
         }
         .disabled(name.isEmpty || model.selectedProfile == nil).accessibilityIdentifier("duplicateProfile")
+    }
+    private func importProfile() {
+        let panel = NSOpenPanel()
+        panel.title = NSLocalizedString("Import Profile…", comment: "")
+        panel.allowedContentTypes = [.json]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        attempt {
+            let profile = try ConversionProfileStore.readProfile(at: url)
+            guard let local = profile.localTargets else {
+                try model.importProfile(profile)
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = NSLocalizedString("Import Local Profile Paths?", comment: "")
+            let paths = [local.outputDirectory, local.pandocExecutable].compactMap { $0?.path }
+            alert.informativeText =
+                NSLocalizedString(
+                    "Keep these paths only if you trust them on this Mac.", comment: ""
+                ) + "\n\n" + paths.joined(separator: "\n")
+            alert.addButton(withTitle: NSLocalizedString("Import Without Paths", comment: ""))
+            alert.addButton(withTitle: NSLocalizedString("Keep Local Paths", comment: ""))
+            alert.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                try model.importProfile(profile)
+            case .alertSecondButtonReturn:
+                try model.importProfile(profile, includeLocalTargets: true)
+            default:
+                break
+            }
+        }
+    }
+    private func exportProfile(_ profile: ConversionProfile, includeLocalTargets: Bool = false) {
+        let panel = NSSavePanel()
+        panel.title = NSLocalizedString(
+            includeLocalTargets ? "Export JSON with Local Paths…" : "Export Portable JSON…", comment: "")
+        panel.message = NSLocalizedString("Choose a new JSON file for the saved profile.", comment: "")
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = profile.name + ".json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        attempt { try model.exportProfile(profile, to: url, includeLocalTargets: includeLocalTargets) }
     }
     private func choose(_ name: String?) {
         if let name, model.profiles.first(where: { $0.name == name })?.localTargets != nil {

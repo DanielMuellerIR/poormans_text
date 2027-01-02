@@ -185,6 +185,11 @@ pub(super) struct MaskView {
     pub(super) replace: gtk::DropDown,
     pub(super) suggestions: gtk::Box,
     pub(super) fields: gtk::Box,
+    pub(super) review_only: gtk::CheckButton,
+    pub(super) review_summary: gtk::Label,
+    pub(super) suggest_mask: gtk::Button,
+    pub(super) compare_pdfs: gtk::Button,
+    pub(super) invoice: gtk::Button,
     pub(super) load: gtk::Button,
     pub(super) reload: gtk::Button,
     pub(super) save: gtk::Button,
@@ -245,6 +250,18 @@ impl MaskView {
             "Saves the rules as a reusable JSON mask.",
         )));
         buttons(&right, &[&load, &reload, &save]);
+        let suggest_mask = gtk::Button::with_label(tr("Maske vorschlagen…", "Suggest mask…"));
+        suggest_mask.set_tooltip_text(Some(tr(
+            "Vergleicht ausgewählte gespeicherte Masken mit dem aktuellen Beleg.",
+            "Compares selected saved masks against the current receipt.",
+        )));
+        let compare_pdfs =
+            gtk::Button::with_label(tr("Prüf-PDFs vergleichen…", "Compare test PDFs…"));
+        compare_pdfs.set_tooltip_text(Some(tr(
+            "Zeigt, welche Felder die aktuelle Maske in mehreren ausgewählten PDFs erkennt.",
+            "Shows which fields the current mask matches in several selected PDFs.",
+        )));
+        buttons(&right, &[&suggest_mask, &compare_pdfs]);
         let mask_file = single_line("");
         mask_file.add_css_class("dim-label");
         right.append(&mask_file);
@@ -288,6 +305,20 @@ impl MaskView {
 
         let suggestions = padded(8, 0);
         right.append(&suggestions);
+        let review_only =
+            gtk::CheckButton::with_label(tr("Offene Felder prüfen", "Review unresolved fields"));
+        review_only.set_tooltip_text(Some(tr(
+            "Zeigt nur fehlende und mehrdeutige Felder dieses Belegs.",
+            "Shows only missing and ambiguous fields for this receipt.",
+        )));
+        right.append(&review_only);
+        let review_summary = label("");
+        review_summary.add_css_class("dim-label");
+        right.append(&review_summary);
+        let invoice =
+            gtk::Button::with_label(tr("Positionen und Summen…", "Line items and totals…"));
+        invoice.set_halign(gtk::Align::Start);
+        right.append(&invoice);
         let fields = padded(10, 0);
         right.append(&fields);
         let scrolled = gtk::ScrolledWindow::builder()
@@ -308,6 +339,11 @@ impl MaskView {
             replace,
             suggestions,
             fields,
+            review_only,
+            review_summary,
+            suggest_mask,
+            compare_pdfs,
+            invoice,
             load,
             reload,
             save,

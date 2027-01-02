@@ -16,7 +16,13 @@ scripts="$(cd "$(dirname "$0")" && pwd)"
 root="$(git rev-parse --show-toplevel)"
 work="$AGENT_WORK/mac-reference"
 mkdir -p "$work/project" "$work/data"
-git -C "$root" archive a5ec5d1 Package.swift Package.resolved Sources Tests App | tar -xf - -C "$work/project"
+# Die historische Vergleichsmatrix bleibt reproduzierbar. Beim Prüfen des
+# aktuellen Fensters auch noch nicht eingecheckte Swift-Dateien aufnehmen.
+if [[ "${PMT_CAPTURE_CURRENT:-0}" == 1 ]]; then
+    (cd "$root" && tar -cf - Package.swift Package.resolved Sources Tests App) | tar -xf - -C "$work/project"
+else
+    git -C "$root" archive a5ec5d1 Package.swift Package.resolved Sources Tests App | tar -xf - -C "$work/project"
+fi
 cd "$work/project"
 app=Sources/PoorMansTextApp
 # Die private Vorschau wird mit dem Originalcode innerhalb derselben Datei aufgerufen.
@@ -32,7 +38,11 @@ s = s.replace("    var body: some View {", """    var referenceComparison: Bool?
         } else { applicationBody }
     }
     private var applicationBody: some View {""", 1)
-p.write_text(s.replace("ConversionOptionsView(", "ConversionOptionsView(referenceExpanded: referenceExpanded,", 1))
+if "@State var showsOptions" in s:
+    s = s.replace("} else { applicationBody }", "} else { applicationBody.onAppear { showsOptions = referenceExpanded } }")
+else:
+    s = s.replace("ConversionOptionsView(", "ConversionOptionsView(referenceExpanded: referenceExpanded,", 1)
+p.write_text(s)
 # Im Referenzprogramm denselben DisclosureGroup-Inhalt mit definiertem
 # Anfangszustand aufnehmen. Kein Fokuswechsel oder globaler Tastendruck.
 p = pathlib.Path(sys.argv[2])
@@ -54,14 +64,17 @@ p.write_text(s.replace(marker, marker + """
             case "book": positions = "2"
             case "large": positions = "1000,799,801,1-2,799"
             default: break
-            }"""))
+            }""" + ("""
+            updatePositions(positions, choices: current.choices)""" if "func updatePositions(" in s else "")))
 PYTHON
 # Der Profilmanager ist in der App nur über das zugehörige Sheet erreichbar.
 sed -i '' 's/private var manager: some View/var manager: some View/' "$app/ProfileControls.swift"
 sed -n '/^@MainActor$/,$p' "$app/PoorMansTextApp.swift" > "$work/chooser"
 cp "$scripts/MacReference.swift" "$app/PoorMansTextApp.swift"
 cat "$work/chooser" >> "$app/PoorMansTextApp.swift"
-swift build --disable-automatic-resolution --product PoorMansTextApp > "$work/build.log" 2>&1 || {
+extra=()
+if [[ "${PMT_CAPTURE_CURRENT:-0}" == 1 ]]; then extra=(-Xswiftc -DPMT_CURRENT_CAPTURE); fi
+swift build --disable-automatic-resolution --product PoorMansTextApp ${extra[@]+"${extra[@]}"} > "$work/build.log" 2>&1 || {
     grep -F 'error:' "$work/build.log" | head -12
     exit 1
 }
@@ -80,9 +93,13 @@ cat > "$bundle/Info.plist" <<'PLIST'
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
+if [[ "${PMT_CAPTURE_CURRENT:-0}" == 1 ]]; then
+    swiftc "$scripts/MacAccessibility.swift" -o "$work/check-ax"
+fi
 export PMT_CAPTURE="$work/data"
 for language in de en; do
     for theme in light dark; do
+        if [[ -n "${PMT_ONLY_VARIANT:-}" && "$language-$theme" != "$PMT_ONLY_VARIANT" ]]; then continue; fi
         export PMT_VARIANT="$language-$theme"
         "$bundle/MacOS/PMTReference" -AppleLanguages "($language)" -CLIInstallDeclined YES -PandocInstallDeclined YES > "$work/app.log" 2>&1 &
         pid=$!
@@ -92,6 +109,9 @@ for language in de en; do
                 read -r window name < "$PMT_CAPTURE/capture"
                 [[ "$window" =~ ^[0-9]+$ && "$name" =~ ^[a-z-]+$ ]]
                 screencapture -o -x -l"$window" "$dest/$name.png"
+                if [[ -x "$work/check-ax" ]]; then
+                    "$work/check-ax" "$pid" "$name"
+                fi
                 rm "$PMT_CAPTURE/capture"
             fi
             sleep 0.1

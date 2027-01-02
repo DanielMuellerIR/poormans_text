@@ -1,7 +1,7 @@
 # Linux-Installation und Build
 
 Die GTK-App und die CLI für Linux x86-64 stehen im
-[GitHub-Release](https://github.com/DanielMuellerIR/poormans_text/releases/tag/linux-v0.41.33) als Debian-Paket, Arch-Paket
+[GitHub-Release](https://github.com/DanielMuellerIR/poormans_text/releases/latest) als Debian-Paket, Arch-Paket
 und portable TAR- und ZIP-Archive bereit. Die Paket- und Desktop-Abläufe
 wurden auf Linux Mint 22.2 unter Cinnamon/X11 und auf CachyOS unter KDE/Wayland
 geprüft. Mint und Ubuntu benötigen glibc 2.39 oder neuer. Bei den portablen
@@ -76,7 +76,11 @@ unbekannte nachträgliche Inhalte zu löschen. Sie dürfen nach eigener Prüfung
 gezielt entfernt werden; der Build führt keine pauschale Bereinigung aus.
 
 Die gemeinsamen und Linux-spezifischen Unit-Tests lassen sich in einer isolierten
-Quellkopie mit `swift test --jobs 6` ausführen. Der echte Produktprüflauf lautet:
+Quellkopie mit `swift test --jobs 6` ausführen. Für die RTF- und RTFD-Tests
+muss `pandoc` bereits über `PATH` erreichbar sein. Für PDF-Belege sind außer
+Poppler auch die Python-Anbindung und `/usr/bin/qpdf` nötig. Die
+[Paketliste](#laufzeit-und-grenzen) nennt die Abhängigkeiten je Distribution.
+Für den Produktprüflauf kannst du den Pandoc-Pfad direkt angeben.
 
 ```sh
 python3 scripts/linux_checks/verify_product.py ./poormans-text --pandoc /pfad/zu/pandoc
@@ -137,6 +141,49 @@ GTK und seine GNOME-Systembibliotheken bleiben separat lizenzierte Abhängigkeit
 GUI-Pakete ergänzen `poormans-text-app` und eine `.desktop`-Datei; sie setzen
 keine Dateityp-Standardzuordnungen. Mit `--cli-only` bleiben die neuen Linux-Wrapper unabhängig von GTK nutzbar.
 `./install.sh` delegiert unter Linux an den unten beschriebenen nativen Installer.
+
+### GTK und die Verbindung zur CLI prüfen
+
+Nach einem lokalen Build mit GUI startet `./linux/test.sh` die Tests des
+Rust-Workspace und die zusätzlichen Tests mit echter CLI und Prozesswächter.
+Dafür müssen die in `Cargo.lock` festgelegten Pakete im lokalen Cache liegen.
+Die Integrationstests brauchen einen Linux-Host mit erlaubten Benutzer-,
+Mount- und PID-Namespaces.
+
+Für die Bedienproben brauchst du zusätzlich Xvfb, D-Bus und Python mit
+Pillow. Wähle einen neuen, privaten Testordner mit kurzem absolutem Pfad.
+D-Bus ergänzt unterhalb von `session-runtime` einen eigenen Socketnamen.
+Wird der gesamte Pfad zu lang, scheitert der Sitzungsstart schon vor GTK.
+
+```sh
+testdir=$(mktemp -d "${XDG_RUNTIME_DIR:?}/pmt.XXXXXXXX") || exit 1
+PMT_ISOLATED_DISPLAY=1 PMT_UI_TEST_ROOT="$testdir" \
+  xvfb-run -a ./linux/test.sh
+```
+
+Der erste Selbsttest prüft unter anderem die Übergabe weiterer Dateien an
+das laufende Fenster, unveränderte Quellen und die Bereinigung nach einem
+Abbruch. Der zweite prüft die Zwischenablage und das Laden, Exportieren und
+Importieren von Profilen. Beide laufen in der privaten Xvfb-Anzeige. Die
+Testdaten in `$testdir` kannst du nach dem Lauf entfernen.
+
+Die Selbsttests ersetzen keine Prüfung mit aktivem Bildschirmleser oder
+AT-SPI. Verwende dafür eine separate Sitzung mit aktivierten Bedienungshilfen
+und eigenem D-Bus. Prüfe insbesondere die folgenden Abläufe in beiden Sprachen.
+
+1. Wähle zwei Quelldateien und belege eines der Ziele mit einem vorhandenen
+   Ordner. Prüfe den Stapel. Die Vorschau muss einen freien Namen anbieten,
+   ohne das Ziel oder die Quellen zu verändern.
+2. Erzeuge eine Liste mit Erfolg und Zielkonflikt. Prüfe bei 780 × 690 und
+   1.100 × 800 Pixeln, ob die Aktionen erreichbar sind. Suche das Eingabefeld
+   über den Namen „Ergebnisse suchen“ bzw. „Search results“. Filtere die
+   Liste, leere den Filter und wähle beide Einträge mit Strg+A aus.
+3. Übernimm eine PDF-Seitenauswahl und merke den Auftrag vor. Lies die
+   Bedienelemente der Warteschlange sofort über AT-SPI aus. Schließe die
+   Liste mit Escape und öffne sie mehrmals erneut. Der Fokus soll zum
+   Auslöser zurückkehren und der Auftrag bis zum Entfernen erhalten bleiben.
+   Öffne und schließe auch die Optionen wiederholt. Prüfe, ob Änderungen
+   erhalten bleiben und ob AT-SPI die sichtbaren Fenster weiter abfragen kann.
 
 ## Build-, Paket- und Signaturskripte
 

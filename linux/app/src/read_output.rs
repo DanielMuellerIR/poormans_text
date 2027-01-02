@@ -260,13 +260,11 @@ pub(crate) fn read(
     if count > limit {
         return Err(format!("Result exceeds read limit ({limit} bytes)"));
     }
-    let (data, stamp) = stream(
-        relative_file(&root.directory, &relative)?,
-        count,
-        &hash,
-        capture,
-        cancel,
-    )?;
+    let target = relative_file(&root.directory, &relative)?;
+    if target.metadata().map_err(|e| e.to_string())?.nlink() != 1 {
+        return Err(err());
+    }
+    let (data, stamp) = stream(target, count, &hash, capture, cancel)?;
     let snapshot = Snapshot {
         data,
         root,
@@ -281,11 +279,32 @@ pub(crate) fn revalidate(snapshot: &Snapshot) -> Result<(), String> {
     let m = relative_file(&snapshot.root.directory, &snapshot.relative)?
         .metadata()
         .map_err(|e| e.to_string())?;
-    if !m.is_file() || Stamp::of(&m) != snapshot.stamp {
+    if !m.is_file() || m.nlink() != 1 || Stamp::of(&m) != snapshot.stamp {
         return Err(err());
     }
     Ok(())
 }
+impl Snapshot {
+    pub(crate) fn byte_count(&self) -> u64 {
+        self.stamp.size
+    }
+
+    pub(crate) fn with_current_file<T>(
+        &self,
+        access: impl FnOnce(File) -> Result<T, String>,
+    ) -> Result<T, String> {
+        root_current(&self.root)?;
+        let file = relative_file(&self.root.directory, &self.relative)?;
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.nlink() != 1 || Stamp::of(&metadata) != self.stamp {
+            return Err(err());
+        }
+        let result = access(file)?;
+        revalidate(self)?;
+        Ok(result)
+    }
+}
+
 pub(crate) fn text(file: &OutputFile, limit: u64) -> Result<String, String> {
     let snapshot = read(file, limit, true, &AtomicBool::new(false))?;
     String::from_utf8(snapshot.data).map_err(|_| "Result is not valid UTF-8".into())

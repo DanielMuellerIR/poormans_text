@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -8,17 +9,41 @@ namespace PoorMansText;
 
 public sealed partial class MainWindow
 {
-    private StackPanel BuildOptions()
+    private Grid BuildQuickSettings()
     {
-        var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-        var location = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
+        var settings = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+        settings.ColumnDefinitions.Add(new ColumnDefinition());
+        settings.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        destinationControl = new ContentControl { Content = BuildDestination() };
+        settings.Children.Add(Labeled(T("Destination", "Zielordner"), destinationControl));
+        outputControl = Choice("outputLayout", Options.Textbundle ? "bundle" : "folder",
+            value => { Options.Textbundle = value == "bundle"; OptionsChanged(); },
+            T("Choose a plain folder or a .textbundle folder for compatible Markdown apps.",
+                "Erstellt einen normalen Ordner oder einen .textbundle-Ordner für kompatible Markdown-Apps."),
+            ("folder", T("Markdown folder", "Markdown-Ordner")), ("bundle", "Textbundle"));
+        var output = Labeled(T("Output", "Ausgabe"), outputControl);
+        output.Margin = new Thickness(16, 0, 0, 0);
+        Grid.SetColumn(output, 1);
+        settings.Children.Add(output);
+        return settings;
+    }
+
+    private void RefreshQuickSettings()
+    {
+        destinationControl.Content = BuildDestination();
+        outputControl.SelectedIndex = Options.Textbundle ? 1 : 0;
+    }
+
+    private DockPanel BuildDestination()
+    {
+        var location = new DockPanel();
         var choose = ActionButton(T("Choose…", "Auswählen…"), ChooseDestination,
             "chooseDestination", T("Selects the parent folder for new results.", "Wählt den übergeordneten Ordner für neue Ergebnisse."));
         var reset = ActionButton(T("Reset", "Zurücksetzen"), () =>
         {
             Options.Destination = null;
             OptionsChanged();
-            options.Content = BuildOptions();
+            RefreshQuickSettings();
         }, "resetDestination");
         DialogAppearance.Compact(choose);
         DialogAppearance.Compact(reset);
@@ -38,8 +63,14 @@ public sealed partial class MainWindow
         destination.ToolTip = destination.Text;
         destination.Margin = new Thickness(0, 0, 6, 0);
         location.Children.Add(destination);
-        panel.Children.Add(Labeled(T("Destination", "Zielordner"), location));
+        return location;
 
+    }
+
+    private ScrollViewer BuildOptions()
+    {
+        var panel = new StackPanel { Margin = new Thickness(8, 8, 14, 8) };
+        AddOptionHeading(panel, T("Office documents", "Office-Dokumente"));
         AddSpaced(panel, Labeled(T("Tables", "Tabellen"), Choice("spreadsheetFormat", Options.Spreadsheet,
             value => { Options.Spreadsheet = value; OptionsChanged(); },
             T("Markdown creates a readable table. Tab-separated text separates cells with tabs for use in spreadsheet tools.",
@@ -51,6 +82,10 @@ public sealed partial class MainWindow
                 "Steuert nachverfolgte DOCX-Textänderungen. Kommentare behalten Urheber und Quellverweis."),
             ("accept", T("Accept changes", "Änderungen annehmen")), ("reject", T("Reject changes", "Änderungen ablehnen")),
             ("mark", T("Mark changes visibly", "Änderungen sichtbar markieren")))), 7);
+        AddSpaced(panel, OptionToggle(T("Include presentation notes", "Vortragsnotizen übernehmen"),
+            "includeNotes", Options.IncludeNotes, value => Options.IncludeNotes = value,
+            T("Copies speaker notes with the slides.", "Übernimmt Vortragsnotizen zusammen mit den Folien.")), 7);
+        AddOptionHeading(panel, T("PDF and images", "PDF und Bilder"));
         AddSpaced(panel, Labeled(T("Images", "Bilder"), Choice("imageOcr", Options.ImageOcr,
             value => { Options.ImageOcr = value; OptionsChanged(); },
             T("Add text recognized locally, or keep just the image.", "Lokal erkannten Text hinzufügen oder nur das Bild behalten."),
@@ -86,9 +121,11 @@ public sealed partial class MainWindow
         AddSpaced(panel, OptionToggle(T("Join conservative PDF word breaks", "Eindeutige PDF-Worttrennungen verbinden"),
             "pdfDehyphenate", Options.Dehyphenate, value => Options.Dehyphenate = value,
             T("Joins words when a line break is likely to be a hyphenation break.", "Fügt Wörter bei wahrscheinlicher Silbentrennung zusammen.")), 7);
-        AddSpaced(panel, OptionToggle(T("Include presentation notes", "Vortragsnotizen übernehmen"),
-            "includeNotes", Options.IncludeNotes, value => Options.IncludeNotes = value,
-            T("Copies speaker notes with the slides.", "Übernimmt Vortragsnotizen zusammen mit den Folien.")), 7);
+        AddOptionHeading(panel, T("Output and batch", "Ausgabe und Stapel"));
+        AddSpaced(panel, OptionToggle(T("Review batch before converting", "Stapel vor der Umwandlung prüfen"),
+            "reviewBatch", preferences.ReviewBatch, value => preferences.ReviewBatch = value,
+            T("Shows planned output folders, conflicts and missing tools before writing any results.",
+                "Zeigt geplante Zielordner, Konflikte und fehlende Werkzeuge vor der Ausgabe.")), 7);
         AddSpaced(panel, OptionToggle(T("Record source locations", "Quellpositionen erfassen"),
             "sourceMap", Options.SourceMap, value => Options.SourceMap = value,
             T("Links Markdown sections to source locations such as PDF pages.",
@@ -99,21 +136,157 @@ public sealed partial class MainWindow
                 "Speichert verwendete Werkzeuge und Warnungen in einer JSON-Datei neben Markdown.")), 7);
         AddSpaced(panel, Labeled(T("Batch documents at once", "Gleichzeitige Dokumente"), Choice("batchJobs", Options.Jobs.ToString(),
             value => { Options.Jobs = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture); OptionsChanged(); },
-            T("Processes up to four documents at once. Higher values can use more memory.",
-                "Verarbeitet bis zu vier Dokumente gleichzeitig. Höhere Werte benötigen eventuell mehr Speicher."),
-            ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"))), 7);
+            T("Processes up to four documents at once. Automatic chooses the number based on available resources.",
+                "Verarbeitet bis zu vier Dokumente gleichzeitig. Automatisch richtet die Anzahl nach verfügbaren Ressourcen."),
+            ("0", T("Automatic", "Automatisch")), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"))), 7);
         AddSpaced(panel, Text(T("Local OCR processes one image at a time.", "Die lokale OCR verarbeitet jeweils ein Bild."),
             Appearance.MutedKey, 11), 4);
         AddSpaced(panel, OptionToggle(T("Add YAML frontmatter", "Metadatenblock (YAML) hinzufügen"), "frontmatter",
             Options.Frontmatter, value => Options.Frontmatter = value,
             T("Adds details such as title, author or date in a block at the start of the Markdown file.",
                 "Schreibt Titel, Urheber oder Datum in einen eigenen Block am Anfang der Markdown-Datei.")), 7);
-        AddSpaced(panel, Labeled(T("Output", "Ausgabe"), Choice("outputLayout", Options.Textbundle ? "bundle" : "folder",
-            value => { Options.Textbundle = value == "bundle"; OptionsChanged(); },
-            T("Choose a plain folder or a .textbundle folder for compatible Markdown apps.",
-                "Erstellt einen normalen Ordner oder einen .textbundle-Ordner für kompatible Markdown-Apps."),
-            ("folder", T("Markdown folder", "Markdown-Ordner")), ("bundle", "Textbundle"))), 7);
-        return panel;
+        AddSpaced(panel, AsyncButton(T("Check Tools…", "Werkzeuge prüfen…"), ShowToolsAsync, "checkTools",
+            T("Shows available formats and the disk usage of the bundled tools.",
+                "Zeigt verfügbare Formate und den Speicherbedarf der mitgelieferten Werkzeuge.")), 10);
+        var scroll = new ScrollViewer
+        {
+            Content = panel, MaxHeight = OptionsHeight,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        scroll.SetResourceReference(StyleProperty, "PmtMainScrollViewer");
+        return scroll;
+    }
+
+    private static void AddOptionHeading(StackPanel panel, string title)
+    {
+        var heading = Text(title, size: 13, weight: FontWeights.SemiBold);
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level3);
+        AddSpaced(panel, heading, 12);
+    }
+
+    private Task ShowToolsAsync()
+    {
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        var dialog = Dialog(T("Conversion tools", "Konvertierungswerkzeuge"), 490, 395,
+            new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        AutomationProperties.SetAutomationId(dialog, "toolsWindow");
+        var status = Text(T("Checking tools…", "Werkzeuge werden geprüft…"), Appearance.SecondaryKey);
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        panel.Children.Add(status);
+        var close = ActionButton(T("Done", "Fertig"), () => dialog.Close(), "closeTools");
+        close.IsCancel = true;
+        AddSpaced(panel, close);
+        using var lifetime = new CancellationTokenSource();
+        dialog.Closed += (_, _) => lifetime.Cancel();
+        dialog.Loaded += async (_, _) =>
+        {
+            var cancellation = lifetime.Token;
+            try
+            {
+                var response = await Cli.RunAsync(["--formats", "--json"], cancellation);
+                if (!response.Ok)
+                    throw new InvalidDataException(response.Error);
+                var formats = response.Data.Array("formats").ToArray();
+                var install = AppContext.BaseDirectory;
+                (string Name, string Path)[] tools =
+                [
+                    ("Poor Man's Text CLI", CliBridge.Executable),
+                    ("Pandoc", Path.Combine(install, "Pandoc")),
+                    (T("PDF, image and OCR tools", "PDF-, Bild- und OCR-Werkzeuge"), Path.Combine(install, "Media")),
+                ];
+                var (sizes, runtime) = await Task.Run(() =>
+                    (tools.Select(tool => ReadToolSize(tool.Path)).ToArray(), ReadMediaRuntimeSize(install)), cancellation);
+                if (cancellation.IsCancellationRequested)
+                    return;
+                int available = formats.Count(format => format.IsTrue("available"));
+                Announce(status, T($"{available} of {formats.Length} formats available",
+                    $"{available} von {formats.Length} Formaten verfügbar"));
+                for (int index = 0; index < tools.Length; index++)
+                {
+                    var bytes = sizes[index];
+                    string size = bytes is long value
+                        ? $"{value / (1024d * 1024):N1} MiB ({value:N0} B)"
+                        : T("Size unavailable", "Größe nicht verfügbar");
+                    var label = Text($"{tools[index].Name} · {size}");
+                    label.Margin = new Thickness(0, 7, 0, 0);
+                    AutomationProperties.SetAutomationId(label, $"toolSize{index}");
+                    panel.Children.Insert(panel.Children.Count - 1, label);
+                }
+                if (runtime is { } inventory)
+                {
+                    var label = Text(T($"Media runtime inventory · {inventory.Count} files · {inventory.Bytes:N0} B",
+                        $"Laufzeitliste der Medienwerkzeuge · {inventory.Count} Dateien · {inventory.Bytes:N0} B"));
+                    label.Margin = new Thickness(0, 7, 0, 0);
+                    AutomationProperties.SetAutomationId(label, "toolMediaRuntime");
+                    panel.Children.Insert(panel.Children.Count - 1, label);
+                }
+                foreach (var unavailable in formats.Where(format => !format.IsTrue("available")))
+                {
+                    var label = Text($"{unavailable.String("format")} · {unavailable.String("unavailableReason")}",
+                        Appearance.WarningKey);
+                    label.Margin = new Thickness(0, 5, 0, 0);
+                    panel.Children.Insert(panel.Children.Count - 1, label);
+                }
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (Exception error) when (IsOperationError(error))
+            {
+                Announce(status, DescribeError(error));
+            }
+        };
+        dialog.ShowDialog();
+        return Task.CompletedTask;
+    }
+
+    private static long? ReadToolSize(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                return new FileInfo(path).Length;
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                return null;
+            return new DirectoryInfo(path).EnumerateFiles("*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint,
+            }).Sum(file => file.Length);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static (int Count, long Bytes)? ReadMediaRuntimeSize(string install)
+    {
+        try
+        {
+            var inventory = new FileInfo(Path.Combine(install, "pmt-media.runtime-files.json"));
+            if (!inventory.Exists || HasReparsePoint(inventory.FullName) || inventory.Length > 512 * 1024)
+                return null;
+            using var stream = inventory.OpenRead();
+            var entries = JsonSerializer.Deserialize<string[]>(stream);
+            if (entries is not { Length: > 0 and <= 4096 })
+                return null;
+            long total = 0;
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string entry in entries)
+            {
+                if (string.IsNullOrEmpty(entry) || Path.IsPathRooted(entry))
+                    return null;
+                string file = Path.GetFullPath(entry, install);
+                if (!file.StartsWith(Path.TrimEndingDirectorySeparator(install) + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase) || !files.Add(file) || HasReparsePoint(file))
+                    return null;
+                total = checked(total + new FileInfo(file).Length);
+            }
+            return (files.Count, total);
+        }
+        catch (Exception error) when (IsOperationError(error) || error is OverflowException)
+        {
+            return null;
+        }
     }
 
     private void ChooseDestination()
@@ -128,7 +301,7 @@ public sealed partial class MainWindow
             return;
         Options.Destination = picker.FolderName;
         OptionsChanged();
-        options.Content = BuildOptions();
+        RefreshQuickSettings();
     }
 
     private void OptionsChanged()

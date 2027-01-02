@@ -34,6 +34,9 @@ const FLAGS: &[(FlagOption, &str)] = &[
 ];
 
 fn valid_text(key: ValueOption, text: &str) -> bool {
+    if key == ValueOption::Jobs && text == "auto" {
+        return true;
+    }
     if text.len() > 256 {
         return false;
     }
@@ -340,7 +343,7 @@ mod tests {
         let settings = gio::Settings::new_full(&schema, Some(&memory), None);
         assert!(settings.set_int("window-width", 3).is_err());
         assert!(settings.set_string("pdf-ocr", "structured").is_err());
-        assert_eq!(settings.int("window-width"), 1060);
+        assert_eq!(settings.int("window-width"), 940);
         assert!(settings.boolean("source-map"));
         assert_eq!(settings.string("jobs"), "");
         assert_eq!(settings.string("ocr-method"), "standard");

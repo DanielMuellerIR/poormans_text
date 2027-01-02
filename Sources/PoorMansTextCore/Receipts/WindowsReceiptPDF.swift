@@ -13,8 +13,12 @@ struct WindowsReceiptPDF {
         let text: String
         let rectangle: ReceiptRectangle
         let line: Int
+        let followsRotation: Bool?
 
-        var receiptWord: ReceiptWord { ReceiptWord(text: text, rectangle: rectangle, line: line) }
+        var receiptWord: ReceiptWord {
+            ReceiptWord(text: text, rectangle: rectangle, line: line, origin: .embeddedText,
+                        isUncertain: false, followsRotation: followsRotation == true)
+        }
     }
 
     let document: ReceiptDocument
@@ -30,11 +34,14 @@ struct WindowsReceiptPDF {
             url, expectedIdentity: expectedIdentity, includeIdentity: includeIdentity || renderPage != nil
         ) { snapshot, identity in
             let payloads = try readPages(snapshot)
-            let pages = payloads.map {
-                ReceiptPage(pointsPerMillimeter: $0.pointsPerMillimeter, words: $0.words.map(\.receiptWord))
+            let embedded = payloads.map {
+                ReceiptPage(
+                    pointsPerMillimeter: $0.pointsPerMillimeter, words: $0.words.map(\.receiptWord),
+                    displayRotation: $0.geometry.rotation)
             }
-            guard pages.contains(where: { !$0.words.isEmpty }) else {
-                throw ReceiptPDFError("The PDF contains no usable embedded text. Scanned pages require OCR.")
+            let pages = try ReceiptOCR.complete(embedded) { index in
+                let geometry = payloads[index].geometry
+                return (try recognize(snapshot, page: index, geometry: geometry), geometry.rotation)
             }
             var preview: SourcePreview?
             if let renderPage, let identity {
@@ -63,7 +70,32 @@ struct WindowsReceiptPDF {
             }
             let preview = try WindowsSourcePreview.renderVerifiedSnapshot(
                 snapshot, identity: identity, selection: .page(page + 1))
-            return (payload.words.map(\.receiptWord), preview)
+            let words: [ReceiptWord]
+            if payload.words.isEmpty, preview.count <= ReceiptOCR.maximumPages,
+                try readPages(snapshot).allSatisfy({ $0.words.isEmpty })
+            {
+                words = try recognize(snapshot, page: page, geometry: payload.geometry)
+            } else {
+                words = payload.words.map(\.receiptWord)
+            }
+            return (words, preview)
+        }
+    }
+
+    private static func recognize(_ snapshot: URL, page: Int, geometry: ReceiptPDFPageGeometry) throws
+        -> [ReceiptWord]
+    {
+        let available = try WindowsOCR.availableLanguages()
+        let requested = ["deu", "eng"].filter(available.contains)
+        let configuration = WindowsOCR.Configuration(
+            languages: try TesseractOCR.resolveLanguages(requested, available: available),
+            automaticOrientation: false)
+        return try WindowsMediaBackend.withRaster(snapshot, selection: .page(page + 1), preview: false) {
+            raster, url in
+            let recognition = try WindowsOCR.recognize(
+                url, raster: raster, using: configuration, method: .standard, captureWords: true)
+            return try ReceiptOCR.pageWords(
+                recognition.standard, bounds: geometry.bounds.cgRect, rotation: geometry.rotation)
         }
     }
 
@@ -126,7 +158,9 @@ struct WindowsReceiptPDF {
                 let words = try result.words.map {
                     let scaled = try page.scale(
                         $0.rectangle, reportedPointsPerMillimeter: result.pointsPerMillimeter)
-                    return Word(text: $0.text, rectangle: scaled, line: $0.line)
+                    return Word(
+                        text: $0.text, rectangle: scaled, line: $0.line,
+                        followsRotation: $0.followsRotation)
                 }
                 return Page(
                     geometry: geometry, pointsPerMillimeter: page.pointsPerMillimeter,

@@ -39,7 +39,7 @@ struct SpreadsheetAdapter: DocumentConversionAdapter {
                 sourceIdentity: ConversionSourceIdentity(
                     name: inputURL.lastPathComponent,
                     sha256: fingerprint.sha256, byteCount: fingerprint.byteCount, unavailableReason: nil),
-                sheets: workbook.summaries)
+                sheets: workbook.summaries, previews: workbook.contentSelectionPreviews)
         }
     }
 
@@ -265,16 +265,20 @@ struct SpreadsheetAdapter: DocumentConversionAdapter {
             )
         }
 
-        let markdown: String
+        let markdownName: String
         do {
             if let selection = context.options.spreadsheetSelection {
                 workbook = try workbook.selecting(selection)
             }
-            markdown = try SpreadsheetMarkdownRenderer.render(
-                workbook,
-                sourceURL: context.inputURL,
-                style: context.options.spreadsheetRendering
-            )
+            if context.format == .xlsx {
+                markdownName = try SpreadsheetMarkdownRenderer.write(workbook, context: context)
+            } else {
+                let markdown = try SpreadsheetMarkdownRenderer.render(
+                    workbook, sourceURL: context.inputURL, style: context.options.spreadsheetRendering)
+                markdownName = try context.writeMarkdown(markdown)
+            }
+        } catch let error as ConversionError {
+            throw error
         } catch {
             throw ConversionError.invalidInput(
                 context.inputURL,
@@ -282,7 +286,6 @@ struct SpreadsheetAdapter: DocumentConversionAdapter {
                 reason: error.localizedDescription
             )
         }
-        let markdownName = try context.writeMarkdown(markdown)
         let metadata: DocumentMetadata
         switch context.format {
         case .ods:
@@ -338,8 +341,11 @@ struct SpreadsheetAdapter: DocumentConversionAdapter {
         for sheet in workbook.sheets {
             for (rowIndex, row) in sheet.rows.enumerated() {
                 try ConversionExecution.check()
-                for (columnIndex, cell) in row.enumerated()
-                where cell.formula != nil && cell.displayText.isEmpty {
+                let columns = row.storedColumns
+                for index in 0..<(columns?.count ?? row.count) {
+                    let columnIndex = columns?[index] ?? index
+                    let cell = row[columnIndex]
+                    guard cell.formula != nil, cell.displayText.isEmpty else { continue }
                     guard detailed < 256 else {
                         omittedFormulas += 1
                         continue

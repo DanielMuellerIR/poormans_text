@@ -123,7 +123,7 @@ internal sealed unsafe partial class Pdf : IDisposable
 
     private sealed record PageInfo(int Number, string? Label, double Width, double Height);
     private sealed record Geometry(Box Bounds, int Rotation);
-    private sealed record ReceiptWord(string Text, Box Rectangle, int Line);
+    private sealed record ReceiptWord(string Text, Box Rectangle, int Line, bool FollowsRotation);
     private sealed record ReceiptPage(Geometry Geometry, double PointsPerMillimeter, int CharacterCount, List<ReceiptWord> Words);
     private sealed record TextLine(string Text, Box Bounds, double? FontSize, bool IsBold);
     private sealed record TextGeometry(double Width, double Height, List<TextLine> Lines, List<Box>? Ink);
@@ -275,8 +275,8 @@ internal sealed unsafe partial class Pdf : IDisposable
                 int count = PdfNative.FPDFClipPath_CountPathSegments(clip, path);
                 if (count < 3 || count > Math.Min(clipBudget, 1024)) return false;
                 clipBudget -= count;
-                // PDFium veröffentlicht die Füllregel nicht. Wie beim
-                // PDF-Operator W die Windungszahl verwenden.
+                // PDFium veröffentlicht W bzw. W* nicht. Nur die Fläche,
+                // die unter beiden Füllregeln sichtbar ist, gilt als Scan-Beleg.
                 var shape = new StreamGeometry { FillRule = FillRule.Nonzero };
                 using (var context = shape.Open())
                 {
@@ -295,7 +295,10 @@ internal sealed unsafe partial class Pdf : IDisposable
                         else return false;
                     }
                 }
+                var evenOdd = shape.Clone();
+                evenOdd.FillRule = FillRule.EvenOdd;
                 visible = ClipGeometry.Combine(visible, shape, GeometryCombineMode.Intersect, null);
+                visible = ClipGeometry.Combine(visible, evenOdd, GeometryCombineMode.Intersect, null);
                 if (visible.IsEmpty()) return false;
 
                 bool ReadSegment(int index, out System.Windows.Point point, out int kind)
@@ -406,19 +409,23 @@ internal sealed unsafe partial class Pdf : IDisposable
         var value = new StringBuilder();
         Box? bounds = null;
         Box? previous = null;
+        bool followsRotation = false;
         int line = 0;
 
         void Finish()
         {
             if (bounds is null) return;
-            double horizontalMargin = Math.Max(12, bounds.Height * 1.5);
-            double verticalMargin = bounds.Height * 0.75;
+            bool verticalText = followsRotation && (rotation is 1 or 3);
+            double glyphHeight = verticalText ? bounds.Width : bounds.Height;
+            double horizontalMargin = verticalText ? glyphHeight * 0.75 : Math.Max(12, glyphHeight * 1.5);
+            double verticalMargin = verticalText ? Math.Max(12, glyphHeight * 1.5) : glyphHeight * 0.75;
             if ((crop.X > media.X && bounds.X - crop.X < horizontalMargin)
                 || (crop.Right < media.Right && crop.Right - bounds.Right < horizontalMargin)
                 || (crop.Y > media.Y && bounds.Y - crop.Y < verticalMargin)
                 || (crop.Top < media.Top && crop.Top - bounds.Top < verticalMargin))
                 throw new InvalidDataException("The PDF crop boundary is too close to embedded text for reliable extraction.");
-            words.Add(new ReceiptWord(value.ToString(), bounds.DividedBy(PointsPerMillimeter), line));
+            words.Add(new ReceiptWord(value.ToString(), bounds.DividedBy(PointsPerMillimeter), line, followsRotation));
+            followsRotation = false;
             value.Clear();
             bounds = null;
         }
@@ -468,9 +475,14 @@ internal sealed unsafe partial class Pdf : IDisposable
                 glyph = CreateBox(area.Left, area.Bottom, area.Right, area.Top);
             if (previous is not null)
             {
-                double height = Math.Max(previous.Height, glyph.Height);
-                double gap = Math.Max(glyph.X - previous.Right, previous.X - glyph.Right);
-                if (gap > Math.Max(12, height * 1.5) || Math.Abs(glyph.Y + glyph.Top - previous.Y - previous.Top) > 1.5 * height)
+                double dx = Math.Abs(glyph.X + glyph.Right - previous.X - previous.Right) / 2;
+                double dy = Math.Abs(glyph.Y + glyph.Top - previous.Y - previous.Top) / 2;
+                // Aufrecht sichtbare Wörter können im PDF entlang der Y-Achse laufen.
+                bool vertical = (rotation is 1 or 3) && dy > dx && dx <= Math.Min(glyph.Width, previous.Width) * 0.5;
+                double height = vertical ? Math.Max(previous.Width, glyph.Width) : Math.Max(previous.Height, glyph.Height);
+                double gap = vertical ? Math.Max(glyph.Y - previous.Top, previous.Y - glyph.Top)
+                    : Math.Max(glyph.X - previous.Right, previous.X - glyph.Right);
+                if (gap > Math.Max(12, height * 1.5) || (vertical ? dx : dy) > height * 0.75)
                 {
                     Finish();
                     line++;
@@ -479,6 +491,8 @@ internal sealed unsafe partial class Pdf : IDisposable
                 {
                     Finish();
                 }
+                bool reversed = rotation == 2 && glyph.X + glyph.Right < previous.X + previous.Right && dx > dy;
+                if (value.Length > 0 && (vertical || reversed)) followsRotation = true;
             }
             value.Append(rune.ToString());
             bounds = bounds is null ? glyph : Box.Enclosing(bounds, glyph);

@@ -1,5 +1,96 @@
 # Speicher und Laufzeit der Paketverarbeitung
 
+## CSV/TSV-Streaming und kompakte XLSX-Zeilen (2026-12-29)
+
+Die CSV-Dateien enthalten 100.000 und 1.000.000 Zeilen mit jeweils `10,11,12,13,14,15,16,17,18,19`
+und einem LF. Die XLSX enthält das Blatt „Übersicht“ mit 1.000 Zeilen zu 10.000 Spalten.
+In jeder Zeile trägt nur Spalte NTP einen eigenen Textwert von `VALUE0001`
+bis `VALUE1000`. Alle drei Dateien wurden lokal neu erzeugt.
+
+Umgebung war ein Apple M5 Max mit macOS 26.7.3 und Swift 6.4.2. Gemessen
+wurden drei abwechselnde Läufe pro Eingabe im Markdown-Tabellenmodus ohne
+Frontmatter und Bericht. `/usr/bin/time -l` erfasste den gesamten CLI-Lauf.
+Die Tabelle zeigt den Zeitmedian und den höchsten Prozess-RSS je Serie.
+Verglichen wurden die installierte CLI 0.41.32 und der lokale
+[Universal-Build 0.41.36 mit Größenoptimierung](MACOS-SIZE.md).
+Parallel laufende Arbeiten erhöhten die Streuung der Zeiten.
+
+| Eingabe | Zeit 0.41.32 | Zeit 0.41.36 | Spitzen-RSS 0.41.32 | Spitzen-RSS 0.41.36 |
+| --- | ---: | ---: | ---: | ---: |
+| CSV, 100.000 × 10 | 1,08 s | 0,15 s | 168,97 MiB | 15,69 MiB |
+| CSV, 1.000.000 × 10 | 10,50 s | 1,28 s | 1.517,95 MiB | 15,39 MiB |
+| XLSX, 1.000 × 10.000 | 4,71 s | 0,84 s | 864,92 MiB | 17,06 MiB |
+
+Eine separate Messung des temporären SSD-Bedarfs beim CSV-Millionentest
+ergab 78,21 MiB mit 0.41.32 und 78,74 MiB mit einem Zwischenstand des
+neuen Tabellenlesers. Dafür wurden die belegten APFS-Dateiblöcke im Staging-
+und Ausgabeordner etwa alle 10 ms abgetastet. Mitgezählt wurden der private
+30-MB-Snapshot und rund 52 MB Markdown, ohne ursprüngliche Testdatei
+und Build-Artefakte. Die Abtastung kann kurze Spitzen übersehen.
+
+Bei allen drei Dateien stimmen die Markdown-Hashes zwischen installierter
+0.41.32-CLI und lokalem Release-Build überein. Eine unabhängige Prüfung las
+jede Ausgabezeile, verglich die zehn CSV-Werte beziehungsweise die Position
+jedes XLSX-Werts und zählte eine Million Ausgabezellen in der kleinen CSV
+sowie jeweils zehn Millionen Zellen in der großen CSV und der XLSX. Die
+Quellenhashes blieben gleich. In weiteren zwölf Vergleichen waren Markdown
+und Quellzuordnungen für sechs CSV-, TSV- und XLSX-Dateien in beiden
+Darstellungen gleich. Die Proben enthalten UTF-8- und UTF-16-Grenzen,
+mehrzeilige zitierte Felder, einen späten Windows-1252-Fallback, breite
+Folgezeilen, Backticks und ein Textbundle. Ein SIGINT während der
+Millionen-Konvertierung endete mit Status 130 und hinterließ kein Ziel
+und keinen Staging-Ordner.
+
+Der CSV/TSV-Leser prüft beim Kopieren Kodierung und Trennzeichen. Anschließend
+liest er die private Arbeitskopie zweimal über denselben Deskriptor. Der erste
+Durchlauf bestimmt Breite und gegebenenfalls die Länge des Code-Fences.
+Der zweite erzeugt die Ausgabe zeilenweise und schreibt sie gepuffert in
+den Staging-Bereich.
+Die Größe einzelner Felder und Zeilen bestimmt weiterhin einen Teil des
+Speichers. XLSX hält belegte Zellen und logische Breiten im Speicher, damit
+spätere Hyperlinks und Bereichsauswahlen dieselben Koordinaten verwenden.
+Die Markdown-Ausgabe bleibt in beiden Fällen auf dem Datenträger, auch bei
+assetlosen Textbundles. Optionale XLSX-Frontmatter und Quellberichte können
+die fertige Datei erneut vollständig einlesen. Größen- und Zellbudgets gelten
+weiterhin inklusive gerenderter Leerzellen.
+
+Die SHA-256-Werte identifizieren die drei gemessenen Markdown-Dateien.
+
+- `small.md` — `1ae4ec4617f0eed27ead5c7cbebfd3d5fae544c09283d9c44b3e68e1e7369de4`
+- `million.md` — `562ce2a766e86e398609c498d787245f86b92c51280ff75350cb6d545e3e3d8f`
+- `gap.md` — `605035382c27811d77c79f86afec5fe77adf3d128702d126ff42a87daeb4434d`
+
+### Standardausgabe und Fundstellen
+
+Die folgenden Messungen verwenden dieselben CSV-Daten unter dem Namen
+`Million.csv`. Der Name steht in der Überschrift und verändert deshalb
+den Markdown-Hash. Die Ausgabe aller verglichenen Wege war bytegleich.
+Die zusätzliche Prüfung zählte zehn Millionen Zellen und verglich die Werte.
+Die Messwerte beziehen sich auf den macOS-CLI-Prozess.
+
+Bei `--stdout` las ein Zwischenstand von 0.41.36 die komplette fertige
+Markdown-Datei in den Speicher. Mit den neuen 256-KiB-Leseblöcken und
+Größenoptimierung sank die höchste gemessene Prozessbelegung in jeweils
+drei Läufen von 65,17 auf 16,84 MiB. Die CLI hält unvollständige UTF-8-Zeichen
+bis zum nächsten Lesevorgang zurück.
+
+`--source-map --json` erfasst im Test die ersten 100.000 Fundstellen.
+Die weiteren Stellen werden wie bisher in einer Diagnose gezählt.
+Beim Schreiben der Antwort verarbeitet der JSON-Encoder große Listen in
+Blöcken von 1.024 Einträgen und verzichtet auf Einrückungen. Der Vergleich
+der JSON-Daten berücksichtigte die unterschiedlichen Ausgabeordner. Die
+Werte, alle Fundstellen, die Dateihashes und die Diagnosen stimmten überein.
+
+| Ausgabe, je ein Lauf mit und ohne blockweise JSON-Kodierung | Spitzen-RSS vorher | Spitzen-RSS nachher | JSON vorher | JSON nachher |
+| --- | ---: | ---: | ---: | ---: |
+| Markdown-Ordner | 260,98 MiB | 128,55 MiB | 20,87 MB | 11,17 MB |
+| Textbundle | 261,62 MiB | 128,84 MiB | 20,57 MB | 10,87 MB |
+
+Beide Antworten passen damit bei diesem Beispiel in die 16-MiB-Grenze
+der Linux-Prozessbrücke. Sehr lange Dateinamen oder mehrere Dokumente mit
+vielen Fundstellen können die Grenze weiter überschreiten. In diesem Fall
+helfen kleinere Stapel oder eine getrennte Konvertierung mit der CLI.
+
 ## ZIP-Erkennung: Messung 2026-09-30
 
 `scripts/benchmark_zip_detection.py` baut zwei optimierte reine Kernprobes:

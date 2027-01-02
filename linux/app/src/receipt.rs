@@ -109,7 +109,17 @@ struct FieldValue {
     value: Option<String>,
     status: ValueStatus,
     sources: Vec<Evidence>,
+    #[serde(rename = "selectedSource")]
+    selected_source: Option<usize>,
     diagnostic: Option<String>,
+}
+
+impl FieldValue {
+    fn selected_evidence(&self) -> &[Evidence] {
+        self.selected_source
+            .and_then(|index| self.sources.get(index))
+            .map_or(self.sources.as_slice(), std::slice::from_ref)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -170,17 +180,33 @@ fn request_job(bridge: &Bridge, request: &Value) -> Result<Job, String> {
     Ok(bridge.clone().with_input(input).start_operation(args))
 }
 
+enum BatchDestination<'a> {
+    Json(Option<&'a Path>),
+    Csv(&'a Path),
+}
+
 fn batch_job(
     bridge: &Bridge,
     mask: &Mask,
     sources: &[PathBuf],
-    destination: Option<&Path>,
+    destination: BatchDestination<'_>,
 ) -> Result<Job, String> {
     let bytes = serde_json::to_vec(mask).map_err(|error| error.to_string())?;
     let input = sealed(&bytes, "receipt-mask.json")?;
     let mut args: Vec<OsString> = vec!["extract".into(), "--mask".into(), input.path().into()];
-    if let Some(destination) = destination {
-        args.extend(["--output-dir".into(), destination.as_os_str().to_owned()]);
+    match destination {
+        BatchDestination::Json(Some(path)) => {
+            args.extend(["--output-dir".into(), path.as_os_str().to_owned()]);
+        }
+        BatchDestination::Json(None) => {}
+        BatchDestination::Csv(path) => {
+            args.extend([
+                "--format".into(),
+                "csv".into(),
+                "--output".into(),
+                path.as_os_str().to_owned(),
+            ]);
+        }
     }
     args.push("--".into());
     args.extend(sources.iter().map(|source| source.as_os_str().to_owned()));
@@ -292,6 +318,7 @@ fn file_dialog(title: &str, pattern: Option<&str>) -> gtk::FileDialog {
         let filter = gtk::FileFilter::new();
         filter.set_name(Some(match pattern {
             "*.pdf" => "PDF",
+            "*.csv" => "CSV",
             _ => "JSON",
         }));
         filter.add_pattern(pattern);
@@ -331,6 +358,7 @@ fn choose_file(
         title,
         match mode {
             FileMode::Folder => None,
+            FileMode::SaveCsv => Some("*.csv"),
             _ => Some("*.json"),
         },
     );
@@ -345,6 +373,10 @@ fn choose_file(
             dialog.set_initial_name(Some(name));
             dialog.save(Some(window), None::<&gio::Cancellable>, callback);
         }
+        FileMode::SaveCsv => {
+            dialog.set_initial_name(Some("receipts.csv"));
+            dialog.save(Some(window), None::<&gio::Cancellable>, callback);
+        }
         FileMode::Folder => dialog.select_folder(Some(window), None::<&gio::Cancellable>, callback),
     }
 }
@@ -352,6 +384,7 @@ fn choose_file(
 enum FileMode<'a> {
     Open,
     Save(&'a str),
+    SaveCsv,
     Folder,
 }
 

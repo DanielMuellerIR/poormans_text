@@ -239,15 +239,18 @@ final class PresentationImport {
                 slide.selectAlternateContent(supportedNamespaces: [
                     Self.presentation, Self.drawing, Self.relations,
                 ])
-                let title = slide.descendants("p", namespace: Self.drawing).lazy.map(drawingText).first {
-                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                }
+                let sample = Array(
+                    slide.descendants("p", namespace: Self.drawing).lazy
+                        .compactMap { self.boundedTitle(self.drawingText($0)) }.prefix(4))
                 let hasNotes = try relationships(for: path).values.contains { relation in
                     guard !relation.external, relation.type.hasSuffix("/notesSlide") else { return false }
                     return reader.entryNames.contains(
                         try ImportPackagePath.resolve(relation.target, relativeTo: path))
                 }
-                summaries.append(.init(number: index + 1, title: boundedTitle(title), hasNotes: hasNotes))
+                summaries.append(
+                    .init(
+                        number: index + 1, title: sample.first, hasNotes: hasNotes,
+                        bodyPreview: Array(sample.dropFirst())))
             }
         } else {
             let root = try ImportXML.parse(reader.data(named: "content.xml"))
@@ -260,17 +263,22 @@ final class PresentationImport {
             count = slides.count
             for (index, slide) in slides.prefix(maximumSlides).enumerated() {
                 try ConversionExecution.check()
-                let body = slide.children.filter {
-                    $0.name != "notes" || $0.namespace != Self.presentationODF
+                var sample: [String] = []
+                func collect(_ node: ImportXML) {
+                    if node.namespace == Self.presentationODF, node.name == "notes" { return }
+                    if node.namespace == Self.text, node.name == "p" || node.name == "h",
+                        let text = boundedTitle(node.text)
+                    {
+                        sample.append(text)
+                    }
+                    for child in node.children where sample.count < 4 { collect(child) }
                 }
-                let title = body.lazy.flatMap {
-                    ($0.name == "p" && $0.namespace == Self.text ? [$0] : [])
-                        + $0.descendants("p", namespace: Self.text)
-                }.map(\.text).first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                collect(slide)
                 summaries.append(
                     .init(
-                        number: index + 1, title: boundedTitle(title),
-                        hasNotes: !slide.elements("notes", namespace: Self.presentationODF).isEmpty))
+                        number: index + 1, title: sample.first,
+                        hasNotes: !slide.elements("notes", namespace: Self.presentationODF).isEmpty,
+                        bodyPreview: Array(sample.dropFirst())))
             }
         }
         return .init(

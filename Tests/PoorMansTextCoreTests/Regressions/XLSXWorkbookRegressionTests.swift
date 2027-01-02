@@ -98,4 +98,33 @@ final class XLSXWorkbookRegressionTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: source), bytes)
         }
     }
+    func testSparseSelectionKeepsLaterHyperlinksAndOriginalCellCoordinates() throws {
+        let root = try makeRegressionDirectory()
+        let source = root.appendingPathComponent("Sparse.xlsx")
+        let sheet = """
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData>
+            <row r="2"><c r="H2" t="inlineStr"><is><t>Wert</t></is></c></row>
+            <row r="3"><c r="C3"><v>123</v></c></row>
+          </sheetData>
+          <hyperlinks><hyperlink ref="C2" location="Summary!H2" display="Sprung"/></hyperlinks>
+        </worksheet>
+        """
+        let bytes = try ZIPFixtureBuilder.xlsxPackage(firstSheetXML: sheet, secondSheetXML: worksheetXML)
+        try bytes.write(to: source)
+        let selection = try SpreadsheetSelection(sheets: .indices(IndexSelection("1")), ranges: [SpreadsheetCellRange("B2:H3")])
+        let options = ConversionOptions(spreadsheetRendering: .tabSeparated, spreadsheetSelection: selection, sourceMapping: true)
+        let result = try DocumentConverter().convert(ConversionRequest(inputURL: source, options: options))
+        let markdown = try Data(contentsOf: result.markdownFile)
+        let maps = result.sourceMappings
+        XCTAssertEqual(maps.map(\.source.cell), [
+            "B2", "C2", "D2", "E2", "F2", "G2", "H2", "B3", "C3", "D3", "E3", "F3", "G3", "H3"
+        ])
+        XCTAssertTrue(maps.allSatisfy { $0.source.sheetIndex == 1 })
+        XCTAssertEqual(maps.map { $0.output.text(in: markdown) }, [
+            "", "[Sprung](#Summary!H2)", "", "", "", "", "Wert", "", "123", "", "", "", "", ""
+        ])
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
 }

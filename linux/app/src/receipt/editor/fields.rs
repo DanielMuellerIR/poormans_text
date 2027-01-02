@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) struct FieldRow {
     id: String,
+    container: gtk::Box,
     value: gtk::Label,
     details: gtk::Label,
     evidence: gtk::MenuButton,
@@ -26,10 +27,8 @@ impl Editor {
             self.view.mask.fields.append(&hint);
         }
         for field in fields {
-            self.view
-                .mask
-                .fields
-                .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let container = padded(8, 0);
+            container.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let name = gtk::Entry::builder()
                 .text(&field.name)
@@ -42,18 +41,18 @@ impl Editor {
             let remove = icon("user-trash-symbolic", tr("Feld entfernen", "Remove field"));
             top.append(&name);
             top.append(&remove);
-            self.view.mask.fields.append(&top);
+            container.append(&top);
 
             let rule = label(&field.rule.description());
             rule.add_css_class("dim-label");
-            self.view.mask.fields.append(&rule);
+            container.append(&rule);
             let value = label("");
             value.set_selectable(true);
-            self.view.mask.fields.append(&value);
+            container.append(&value);
             let details = label("");
             details.set_selectable(true);
             details.add_css_class("dim-label");
-            self.view.mask.fields.append(&details);
+            container.append(&details);
             let evidence = gtk::MenuButton::builder()
                 .label(tr("Quelle zeigen", "Show source"))
                 .build();
@@ -65,7 +64,9 @@ impl Editor {
             let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             actions.append(&evidence);
             actions.append(&correct);
-            self.view.mask.fields.append(&actions);
+            container.append(&actions);
+
+            self.view.mask.fields.append(&container);
 
             let id = field.id.clone();
             let weak = Rc::downgrade(self);
@@ -98,6 +99,7 @@ impl Editor {
             clicked(&correct, self, move |editor| editor.correct(&id));
             rows.push(FieldRow {
                 id: field.id,
+                container,
                 value,
                 details,
                 evidence,
@@ -128,11 +130,18 @@ impl Editor {
 
     pub(super) fn render_results(self: &Rc<Self>) {
         let state = self.state.borrow();
+        let review_only = self.view.mask.review_only.is_active();
+        let mut unresolved = 0;
         for row in self.field_rows.borrow().iter() {
             let value = state
                 .result
                 .as_ref()
                 .and_then(|result| result.fields.iter().find(|value| value.id == row.id));
+            let needs_review = value.is_some_and(|value| {
+                matches!(value.status, ValueStatus::Missing | ValueStatus::Ambiguous)
+            });
+            unresolved += usize::from(needs_review);
+            row.container.set_visible(!review_only || needs_review);
             row.value.set_text(
                 value
                     .and_then(|value| value.value.as_deref())
@@ -151,22 +160,64 @@ impl Editor {
             if let Some(value) = value.filter(|value| !value.sources.is_empty()) {
                 let popover = gtk::Popover::new();
                 let candidates = padded(4, 4);
-                if value.sources.len() == 1 || !matches!(value.status, ValueStatus::Ambiguous) {
+                if value.value.is_some() || !matches!(value.status, ValueStatus::Ambiguous) {
                     self.evidence_button(
                         &candidates,
                         &popover,
                         tr("Fundstelle hervorheben", "Highlight source"),
-                        value.sources.clone(),
+                        value.selected_evidence().to_vec(),
                     );
                 } else {
-                    for evidence in &value.sources {
+                    for (index, evidence) in value.sources.iter().enumerate() {
+                        let group = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                         let name = format!(
                             "{} {} · {}",
                             tr("Seite", "Page"),
                             evidence.page + 1,
                             evidence.text
                         );
-                        self.evidence_button(&candidates, &popover, &name, vec![evidence.clone()]);
+                        self.evidence_button(&group, &popover, &name, vec![evidence.clone()]);
+                        if let Some(source) = state.source().cloned()
+                            && let Some(identity) = state.identities.get(&source).cloned()
+                        {
+                            let evidence = evidence.clone();
+                            let id = row.id.clone();
+                            let revision = state.revision;
+                            let popover = popover.downgrade();
+                            let choose = gtk::Button::with_label(tr("Übernehmen", "Use"));
+                            choose.set_tooltip_text(Some(tr(
+                                "Wählt genau diese Fundstelle für den Wert dieses Belegs.",
+                                "Uses this exact match for the value on this receipt.",
+                            )));
+                            clicked(&choose, self, move |editor| {
+                                let mut state = editor.state.borrow_mut();
+                                if !editor.editable()
+                                    || state.source() != Some(&source)
+                                    || state.identities.get(&source) != Some(&identity)
+                                    || state.revision != revision
+                                    || state.result.is_none()
+                                {
+                                    return;
+                                }
+                                state
+                                    .candidate_selections
+                                    .entry(source.clone())
+                                    .or_default()
+                                    .insert(id.clone(), index);
+                                if let Some(corrections) = state.corrections.get_mut(&source)
+                                {
+                                    corrections.remove(&id);
+                                }
+                                drop(state);
+                                if let Some(popover) = popover.upgrade() {
+                                    popover.popdown();
+                                }
+                                editor.show_evidence(std::slice::from_ref(&evidence));
+                                editor.changed(false);
+                            });
+                            group.append(&choose);
+                        }
+                        candidates.append(&group);
                     }
                 }
                 let choices = gtk::ScrolledWindow::builder()
@@ -183,6 +234,19 @@ impl Editor {
                 row.evidence.set_visible(false);
             }
         }
+        self.view
+            .mask
+            .review_summary
+            .set_text(&if state.result.is_none() {
+                String::new()
+            } else if unresolved == 0 {
+                tr("Keine offenen Felder", "No unresolved fields").into()
+            } else {
+                format!(
+                    "{} · {unresolved}",
+                    tr("Offene Felder", "Unresolved fields")
+                )
+            });
     }
 
     fn evidence_button(
@@ -196,6 +260,7 @@ impl Editor {
         button.set_child(Some(&single_line(name)));
         button.set_tooltip_text(Some(name));
         button.add_css_class("flat");
+        button.set_hexpand(true);
         let popover = popover.downgrade();
         clicked(&button, self, move |editor| {
             if let Some(popover) = popover.upgrade() {
@@ -287,7 +352,7 @@ impl Editor {
                     );
                     show.add_css_class("flat");
                     show.set_halign(gtk::Align::Start);
-                    let evidence = value.sources.clone();
+                    let evidence = value.selected_evidence().to_vec();
                     clicked(&show, self, move |editor| editor.show_evidence(&evidence));
                     self.view.mask.suggestions.append(&show);
                 }
@@ -409,6 +474,9 @@ impl Editor {
             {
                 let mut state = editor.state.borrow_mut();
                 if editor.editable() && state.is_current(&visit) && state.page_loaded {
+                    if let Some(choices) = state.candidate_selections.get_mut(&visit.source) {
+                        choices.remove(&id);
+                    }
                     state
                         .corrections
                         .entry(visit.source.clone())

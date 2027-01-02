@@ -16,6 +16,7 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
     private readonly List<string> documents;
     private readonly Dictionary<string, ReceiptIdentity> identities = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<string, string>> corrections = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Dictionary<string, int>> candidateSelections = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<ReceiptRule> rejected = [];
     private readonly SemaphoreSlim jobGate = new(1, 1);
     private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(350) };
@@ -31,6 +32,10 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
     private readonly StackPanel selectionPanel = new();
     private readonly StackPanel suggestionsPanel = new();
     private readonly StackPanel fieldsPanel = new();
+    private readonly StackPanel invoicePanel = new();
+    private readonly Button suggestMask;
+    private readonly TextBlock maskSuggestionStatus;
+    private readonly Button compareDocuments;
     private readonly Dictionary<string, StackPanel> valuesPanels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Button previousPage;
     private readonly Button nextPage;
@@ -61,6 +66,7 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
     private int documentIndex;
     private int pageIndex;
     private bool pageReady;
+    private bool reviewOnly;
     private bool applyingMask;
     private bool closing;
     private int revision;
@@ -140,6 +146,12 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         pageNavigation.HorizontalAlignment = HorizontalAlignment.Left;
         documentBar.Children.Add(pageNavigation);
         Add(sourceControls, documentBar, 7);
+        compareDocuments = AsyncButton(T("Compare Test PDFs…", "Prüf-PDFs vergleichen…"), CompareDocumentsAsync,
+            "receiptCompareDocuments",
+            T("Counts confirmed, missing, and ambiguous fields across the test PDFs.",
+                "Zählt eindeutige, fehlende und mehrdeutige Feldtreffer in allen Prüf-PDFs."));
+        compareDocuments.HorizontalAlignment = HorizontalAlignment.Left;
+        Add(sourceControls, compareDocuments, 6);
 
         sourceStatus = Text("", Appearance.SecondaryKey, 11);
         AutomationProperties.SetLiveSetting(sourceStatus, AutomationLiveSetting.Polite);
@@ -225,12 +237,32 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         maskActions.Children.Add(saveMask);
         maskActions.Children.Add(Row(loadMask, reloadMask));
         Add(maskPanel, maskActions, 8);
+        suggestMask = AsyncButton(T("Suggest Saved Mask…", "Maske vorschlagen…"), SuggestMaskAsync, "receiptSuggestMask",
+            T("Compares this PDF with selected saved JSON masks.",
+                "Vergleicht dieses PDF mit ausgewählten gespeicherten JSON-Masken."));
+        suggestMask.HorizontalAlignment = HorizontalAlignment.Left;
+        Add(maskPanel, suggestMask, 6);
+        maskSuggestionStatus = Text("", Appearance.SecondaryKey, 11);
+        AutomationProperties.SetLiveSetting(maskSuggestionStatus, AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(maskSuggestionStatus, "receiptMaskSuggestionStatus");
+        Status(maskSuggestionStatus, "");
+        Add(maskPanel, maskSuggestionStatus, 4);
         Add(groups, Group(T("Extraction Mask", "Maske"), maskPanel));
         selectionGroup = Group(T("Selected Region", "Markierter Bereich"), selectionPanel);
         Add(groups, selectionGroup, 16);
         suggestionsGroup = Group(T("Suggested Fields", "Feldvorschläge"), suggestionsPanel);
         Add(groups, suggestionsGroup, 16);
-        Add(groups, Group(T("Fields and Current Results", "Felder und aktuelles Ergebnis"), fieldsPanel), 16);
+        var fieldReview = new StackPanel();
+        var onlyReview = new CheckBox { Content = T("Show fields that need review", "Nur Felder mit Prüfbedarf anzeigen") };
+        onlyReview.SetResourceReference(StyleProperty, "PmtCheck");
+        AutomationProperties.SetAutomationId(onlyReview, "receiptReviewOnly");
+        onlyReview.Checked += (_, _) => { reviewOnly = true; RenderFields(); };
+        onlyReview.Unchecked += (_, _) => { reviewOnly = false; RenderFields(); };
+        Add(fieldReview, onlyReview);
+        Add(fieldReview, fieldsPanel, 6);
+        Add(groups, Group(T("Fields and Current Results", "Felder und aktuelles Ergebnis"), fieldReview), 16);
+        invoicePanel.Visibility = Visibility.Collapsed;
+        Add(groups, invoicePanel, 16);
 
         partner.TextChanged += (_, _) =>
         {
@@ -334,6 +366,9 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         reread.IsEnabled = idle;
         retryPreview.Visibility = !pageReady && idle ? Visibility.Visible : Visibility.Collapsed;
         loadMask.IsEnabled = idle;
+        suggestMask.IsEnabled = idle && pageReady && Identity != null;
+        compareDocuments.Visibility = documents.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        compareDocuments.IsEnabled = idle && documents.Count > 1 && mask.Fields.Count > 0;
         reloadMask.IsEnabled = idle && maskPath != null;
         saveMask.IsEnabled = idle && mask.Fields.Count > 0;
         previewJson.IsEnabled = result.ValueKind == JsonValueKind.Object;
@@ -352,7 +387,13 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
             return;
         int first = documents.Count;
         var seen = documents.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        documents.AddRange(picker.FileNames.Where(seen.Add));
+        var added = picker.FileNames.Where(seen.Add).ToArray();
+        if (documents.Count + added.Length > MaximumComparisonInputs)
+        {
+            Status(jobStatus, T("Select at most 50 test PDFs.", "Wähle höchstens 50 Prüf-PDFs aus."));
+            return;
+        }
+        documents.AddRange(added);
         if (documents.Count > first)
             await VisitDocumentAsync(first);
     }
@@ -362,6 +403,7 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         if (index < 0 || index >= documents.Count || index == documentIndex)
             return;
         documentIndex = index;
+        Status(maskSuggestionStatus, "");
         pageIndex = 0;
         pages = [];
         suggestions = [];
@@ -398,13 +440,14 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         var previousIdentity = Identity;
         var snapshot = MaskSnapshot();
         var edits = CurrentCorrections();
+        var chosen = CurrentCandidateSelections();
         Status(sourceStatus, T("Reading PDF…", "PDF wird gelesen…"));
         await RunAsync(T("Reading PDF…", "PDF wird gelesen…"), async cancellation =>
         {
             var response = await Client.RequestAsync(inspect ? "inspect" : "previewPage", source, page: page,
                 sourceIdentity: acceptChangedSource ? null : previousIdentity, mask: inspect ? snapshot : null,
-                corrections: inspect && !acceptChangedSource ? edits : null,
-                cancellationToken: cancellation);
+                corrections: inspect && !acceptChangedSource ? edits : null, cancellationToken: cancellation,
+                candidateSelections: inspect && !acceptChangedSource ? chosen : null);
             var identity = inspect ? ReceiptClient.Decode<ReceiptIdentity>(response.Field("sourceIdentity")) : previousIdentity;
             var geometry = inspect ? ReceiptClient.Decode<ReceiptPage[]>(response.Field("pages")) : pages;
             if (identity is not { IsValid: true } || geometry == null || page >= geometry.Length || geometry.Length > 1000
@@ -415,7 +458,10 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
             cancellation.ThrowIfCancellationRequested();
             pages = geometry;
             if (identities.TryGetValue(source, out var stored) && stored != identity)
+            {
                 corrections.Remove(source);
+                candidateSelections.Remove(source);
+            }
             identities[source] = identity;
             canvas.Present(raster, geometry[page], response.Array("words")
                 .Select(word => ReceiptClient.Decode<ReceiptRectangle>(word.Field("rectangle")))
@@ -427,7 +473,7 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
                 suggestedValues = ReceiptClient.Decode<ReceiptValue[]>(response.Field("suggestedValues")) ?? [];
                 RenderSuggestions();
                 if (readRevision == revision && SameMask(snapshot, mask)
-                    && !(acceptChangedSource && identity == previousIdentity && edits.Count > 0))
+                    && !(acceptChangedSource && identity == previousIdentity && (edits.Count > 0 || chosen.Count > 0)))
                     ApplyEvaluation(response, snapshot);
                 else
                     Changed();
@@ -516,6 +562,10 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
     private Dictionary<string, string> CurrentCorrections() => Identity != null && corrections.TryGetValue(SourcePath, out var edits)
         ? new Dictionary<string, string>(edits, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);
 
+    private Dictionary<string, int> CurrentCandidateSelections() =>
+        Identity != null && candidateSelections.TryGetValue(SourcePath, out var selections)
+            ? new Dictionary<string, int>(selections, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);
+
     private void Changed()
     {
         revision++;
@@ -534,6 +584,7 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         result = default;
         values = new Dictionary<string, ReceiptValue>(StringComparer.OrdinalIgnoreCase);
         RenderValues();
+        RenderInvoice();
     }
 
     private async Task EvaluateAsync()
@@ -544,10 +595,11 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         int evaluationRevision = revision;
         var snapshot = MaskSnapshot();
         var edits = CurrentCorrections();
+        var chosen = CurrentCandidateSelections();
         await RunAsync(T("Evaluating fields…", "Felder werden ausgewertet…"), async cancellation =>
         {
             var response = await Client.RequestAsync("evaluate", source, sourceIdentity: identity, mask: snapshot,
-                corrections: edits, cancellationToken: cancellation);
+                corrections: edits, cancellationToken: cancellation, candidateSelections: chosen);
             if (ReceiptClient.Decode<ReceiptIdentity>(response.Field("sourceIdentity")) != identity)
                 throw new InvalidDataException(T("The receipt has changed. Read the PDF again.", "Der Beleg wurde geändert. Lies das PDF erneut."));
             if (evaluationRevision == revision && SameMask(snapshot, mask))
@@ -561,7 +613,11 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         values = ReceiptClient.Values(response, snapshot);
         Status(jobStatus, response.String("evaluationError")
             ?? (result.IsTrue("needsReview") ? T("Review required", "Prüfung erforderlich") : ""));
-        RenderValues();
+        if (reviewOnly)
+            RenderFields();
+        else
+            RenderValues();
+        RenderInvoice();
     }
 
     private async Task ChooseMaskAsync()
@@ -587,20 +643,27 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
             var response = await Client.RequestAsync("loadMask", path: path, cancellationToken: cancellation);
             var loaded = ReceiptClient.Decode<ReceiptMask>(response.Field("mask"))
                 ?? throw new InvalidDataException(T("The mask could not be read.", "Die Maske konnte nicht gelesen werden."));
-            mask = loaded;
-            maskPath = path;
-            corrections.Clear();
-            rejected.Clear();
-            applyingMask = true;
-            partner.Text = mask.Partner;
-            documentType.Text = mask.DocumentType;
-            applyingMask = false;
-            RenderFields();
-            RenderSuggestions();
-            Changed();
+            ApplyLoadedMask(loaded, path);
             if (!pageReady)
                 Status(jobStatus, T("Mask loaded.", "Maske geladen."));
         });
+    }
+
+    private void ApplyLoadedMask(ReceiptMask loaded, string path)
+    {
+        mask = loaded;
+        maskPath = path;
+        Status(maskSuggestionStatus, "");
+        corrections.Clear();
+        candidateSelections.Clear();
+        rejected.Clear();
+        applyingMask = true;
+        partner.Text = mask.Partner;
+        documentType.Text = mask.DocumentType;
+        applyingMask = false;
+        RenderFields();
+        RenderSuggestions();
+        Changed();
     }
 
     private async Task SaveMaskAsync()
@@ -656,10 +719,11 @@ internal sealed partial class ReceiptEditorWindow : ReceiptWindow
         var source = SourcePath;
         var snapshot = MaskSnapshot();
         var edits = CurrentCorrections();
+        var chosen = CurrentCandidateSelections();
         await RunAsync(T("Exporting JSON…", "JSON wird exportiert…"), async cancellation =>
         {
             await Client.RequestAsync("export", source, path: path, sourceIdentity: identity, mask: snapshot,
-                corrections: edits, cancellationToken: cancellation);
+                corrections: edits, cancellationToken: cancellation, candidateSelections: chosen);
             Status(jobStatus, T($"JSON saved at {path}", $"JSON gespeichert unter {path}"));
         });
     }

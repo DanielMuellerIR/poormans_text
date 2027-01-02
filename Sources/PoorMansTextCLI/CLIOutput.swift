@@ -39,6 +39,13 @@ struct JSONDocument: Encodable {
     }
 }
 
+// Die klassische JSON-Schnittstelle bleibt byteweise strukturgleich.
+// Nur Desktop-Adapter erhalten zusätzlich die sprachunabhängige Aktion.
+private func desktopRecovery(_ error: Error) -> ConversionRecovery? {
+    guard ProcessInfo.processInfo.environment["PMT_DISPLAY_LANGUAGE"] != nil else { return nil }
+    return ConversionRecovery(error: error)
+}
+
 struct JSONResponse: Encodable {
     let ok: Bool
     let version: String
@@ -57,6 +64,7 @@ struct JSONResponse: Encodable {
     let metadata: JSONMetadata?
     let error: String?
     var displayError: String? = nil
+    var recovery: ConversionRecovery? = nil
 
     init(
         ok: Bool,
@@ -115,6 +123,7 @@ struct JSONResponse: Encodable {
 
     static func failure(_ error: Error) -> JSONResponse {
         var response = JSONResponse(ok: false, error: error.localizedDescription)
+        response.recovery = desktopRecovery(error)
         if germanDisplay { response.displayError = diagnosticText(error, german: true) }
         return response
     }
@@ -140,6 +149,7 @@ struct JSONBatchEntry: Encodable {
     let metadata: JSONMetadata?
     let error: String?
     var displayError: String? = nil
+    var recovery: ConversionRecovery? = nil
 
     static func success(_ result: ConversionResult) -> JSONBatchEntry {
         JSONBatchEntry(
@@ -172,7 +182,8 @@ struct JSONBatchEntry: Encodable {
             warnings: nil,
             metadata: nil,
             error: error.localizedDescription,
-            displayError: germanDisplay ? diagnosticText(error, german: true) : nil
+            displayError: germanDisplay ? diagnosticText(error, german: true) : nil,
+            recovery: desktopRecovery(error)
         )
     }
 }
@@ -283,10 +294,60 @@ func writeFormats(_ catalog: [FormatAvailability], json: Bool) throws {
     }
 }
 
+private protocol MappedResponse: Encodable {
+    var sourceMappings: [ConversionSourceMapping]? { get set }
+}
+extension JSONResponse: MappedResponse {}
+extension JSONBatchEntry: MappedResponse {}
+
+/// Eine große Zuordnungsliste darf der Encoder nicht als gesamten Objektbaum
+/// vorhalten. Alle Werte bleiben beim JSONEncoder. Nur die äußeren Klammern
+/// und Trennzeichen der Teilstücke werden hier zusammengesetzt.
+private func appendMappedResponse(
+    _ value: some MappedResponse, encoder: JSONEncoder, to bytes: inout Data
+) throws {
+    guard let mappings = value.sourceMappings, mappings.count >= 4096 else {
+        bytes.append(try encoder.encode(value))
+        return
+    }
+    var header = value
+    header.sourceMappings = nil
+    // Beide Antworttypen enthalten mindestens das Feld „ok“.
+    bytes.append(try encoder.encode(header).dropLast())
+    bytes.append(contentsOf: #","sourceMappings":["#.utf8)
+    for lower in stride(from: 0, to: mappings.count, by: 1024) {
+        if lower != 0 { bytes.append(0x2C) }
+        let block = try encoder.encode(Array(mappings[lower..<min(lower + 1024, mappings.count)]))
+        bytes.append(block.dropFirst().dropLast())
+    }
+    bytes.append(contentsOf: "]}".utf8)
+}
+
 func writeJSON(_ response: some Encodable) throws {
     let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-    var data = try encoder.encode(response)
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    // Bei großen Zuordnungslisten können schon die Einrückungen die
+    // GTK-Antwort über die 16-MiB-Grenze der Prozessbrücke heben.
+    var data = Data()
+    if let item = response as? JSONResponse, (item.sourceMappings?.count ?? 0) >= 4096 {
+        try appendMappedResponse(item, encoder: encoder, to: &data)
+    } else if let batch = response as? JSONBatchResponse,
+        batch.results.reduce(0, { $0 + ($1.sourceMappings?.count ?? 0) }) >= 4096
+    {
+        data.append(contentsOf: #"{"ok":"#.utf8)
+        data.append(try encoder.encode(batch.ok))
+        data.append(contentsOf: #","results":["#.utf8)
+        for (index, item) in batch.results.enumerated() {
+            if index != 0 { data.append(0x2C) }
+            try appendMappedResponse(item, encoder: encoder, to: &data)
+        }
+        data.append(contentsOf: #"],"version":"#.utf8)
+        data.append(try encoder.encode(batch.version))
+        data.append(0x7D)
+    } else {
+        encoder.outputFormatting.insert(.prettyPrinted)
+        data = try encoder.encode(response)
+    }
     data.append(0x0A)
     try writeOutput(data)
 }

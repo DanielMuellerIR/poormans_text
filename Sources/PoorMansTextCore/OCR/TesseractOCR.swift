@@ -54,7 +54,9 @@ enum TesseractOCR {
         return resolved
     }
 
-    static func parseTSV(_ text: String, width: Int, height: Int) throws -> TextRecognition {
+    static func parseTSV(_ text: String, width: Int, height: Int, captureWords: Bool = false) throws
+        -> TextRecognition
+    {
         guard width > 0, height > 0 else { throw RasterImageValidationError.invalid }
         var lines = [RecognizedTextLine]()
         var words = [String]()
@@ -64,6 +66,7 @@ enum TesseractOCR {
         var previousKey: String?
         var sawPage = false
         var totalWords = 0
+        var recognizedWords: [RecognizedTextWord] = []
         func finish() {
             guard !words.isEmpty else { return }
             let recognized = words.joined(separator: " ")
@@ -116,6 +119,15 @@ enum TesseractOCR {
                 previousKey = key
             }
             words.append(word)
+            if captureWords {
+                recognizedWords.append(
+                    RecognizedTextWord(
+                        text: word,
+                        bounds: CGRect(
+                            x: Double(x) / Double(width), y: 1 - Double(y + h) / Double(height),
+                            width: Double(w) / Double(width), height: Double(h) / Double(height)),
+                        line: lines.count, isUncertain: score < 55))
+            }
             bounds = bounds.union(CGRect(x: x, y: y, width: w, height: h))
             confidence += score
             count += 1
@@ -124,7 +136,8 @@ enum TesseractOCR {
         finish()
         guard sawPage else { throw ConversionError.fileSystemFailure("the OCR TSV page is missing") }
         return TextRecognition(
-            text: ExtractedText.normalized(lines.map(\.text).joined(separator: "\n")), lines: lines)
+            text: ExtractedText.normalized(lines.map(\.text).joined(separator: "\n")), lines: lines,
+            words: recognizedWords)
     }
 }
 #endif

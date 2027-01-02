@@ -640,7 +640,8 @@ public struct DocumentConverter: Sendable {
                 markdownRelativePath: markdownRelativePath,
                 assetRelativePaths: assetRelativePaths,
                 fileManager: fileManager,
-                recording: recording
+                recording: recording,
+                reuseAssetlessMarkdown: format == .csv || format == .xlsx
             )
         }
 
@@ -807,30 +808,9 @@ public struct DocumentConverter: Sendable {
         try WindowsFileSystem.validate(outputURL)
         #endif
         try BatchSourceProtection.validate(
-            [outputURL], sources: ConversionExecution.current?.protectedInputs ?? [])
+            [outputURL], sources: [resolvedInputURL] + (ConversionExecution.current?.protectedInputs ?? []))
         guard !fileManager.fileExists(atPath: outputURL.path) else {
             throw ConversionError.outputAlreadyExists(outputURL)
-        }
-
-        var resolvedInputPath = resolvedInputURL.path + "/"
-        var resolvedOutputPath = outputURL.resolvingSymlinksInPath().path + "/"
-        // `hasPrefix` vergleicht Zeichen für Zeichen. Auf einem Dateisystem, das
-        // Groß-/Kleinschreibung im Namen nicht unterscheidet (Standard bei APFS),
-        // zeigt "…/INPUT.RTFD/Converted" auf dasselbe Verzeichnis wie
-        // "…/input.rtfd/Converted" und läge damit im Quelldokument. Deshalb dort
-        // beide Pfade vor dem Vergleich kleinschreiben. Lässt sich die
-        // Volume-Eigenschaft nicht ermitteln, wird ebenfalls kleingeschrieben:
-        // Das ist die sichere Richtung, weil dann höchstens ein ohnehin
-        // verdächtiges Ziel abgelehnt wird.
-        let volumeValues = try? resolvedInputURL.resourceValues(
-            forKeys: [.volumeSupportsCaseSensitiveNamesKey]
-        )
-        if volumeValues?.volumeSupportsCaseSensitiveNames != true {
-            resolvedInputPath = resolvedInputPath.lowercased()
-            resolvedOutputPath = resolvedOutputPath.lowercased()
-        }
-        guard !FileSystemPath.hasPrefix(resolvedOutputPath, resolvedInputPath) else {
-            throw ConversionError.outputInsideInput(outputURL)
         }
 
         let parent = outputURL.deletingLastPathComponent()

@@ -12,6 +12,7 @@ enum Request {
         visit: PageVisit,
         revision: u64,
     },
+    Review(ReviewAction),
     File {
         action: FileAction,
         path: PathBuf,
@@ -43,7 +44,7 @@ pub(super) struct Active {
 
 impl Active {
     pub(super) fn locks_editor(&self) -> bool {
-        matches!(self.request, Request::File { .. })
+        matches!(self.request, Request::File { .. } | Request::Review(_))
     }
 
     pub(super) fn cancelled(&self) -> bool {
@@ -78,6 +79,7 @@ impl Editor {
             let source = visit.source.to_str().expect("validated PDF path");
             let identity = state.identities.get(&visit.source);
             let corrections = state.corrections.get(&visit.source);
+            let candidates = state.candidate_selections.get(&visit.source);
             if state.inspect_pending {
                 let (mask_revision, payload) = if state.document.is_some() {
                     (
@@ -92,7 +94,7 @@ impl Editor {
                         Some(state.revision),
                         json!({
                             "action": "inspect", "source": source, "page": visit.page,
-                            "sourceIdentity": identity, "mask": state.mask, "corrections": corrections,
+                            "sourceIdentity": identity, "mask": state.mask, "corrections": corrections, "candidateSelections": candidates,
                         }),
                     )
                 };
@@ -110,7 +112,7 @@ impl Editor {
             {
                 let payload = json!({
                     "action": "evaluate", "source": source, "sourceIdentity": identity,
-                    "mask": state.mask, "corrections": corrections,
+                    "mask": state.mask, "corrections": corrections, "candidateSelections": candidates,
                 });
                 state.evaluate_pending = false;
                 (
@@ -125,6 +127,10 @@ impl Editor {
             }
         };
         self.start(request, payload);
+    }
+
+    pub(super) fn start_review(self: &Rc<Self>, action: ReviewAction, payload: Value) {
+        self.start(Request::Review(action), payload);
     }
 
     fn start(self: &Rc<Self>, request: Request, payload: Value) {
@@ -230,6 +236,11 @@ impl Editor {
                         result.and_then(|value| self.show_evaluation(&visit, revision, &value))
                 {
                     self.read_failed(&visit, &error);
+                }
+            }
+            Request::Review(action) => {
+                if let Err(error) = result.and_then(|value| self.finish_review(action, &value)) {
+                    self.view.footer.status.set_text(&error);
                 }
             }
             Request::File { action, path } => {
@@ -469,6 +480,7 @@ impl Editor {
                         "action": name, "path": path_value, "source": source.to_str(),
                         "sourceIdentity": identity, "mask": state.mask,
                         "corrections": state.corrections.get(source),
+                        "candidateSelections": state.candidate_selections.get(source),
                     })
                 }
             }

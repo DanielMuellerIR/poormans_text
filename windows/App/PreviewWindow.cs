@@ -25,7 +25,7 @@ public sealed partial class MainWindow
     private void ShowPreview(ConversionItem result, string markdown, bool comparison, Window? owner = null)
     {
         var dialog = Dialog(comparison ? T("Compare source and result", "Quelle und Ergebnis vergleichen")
-            : T("Markdown preview", "Markdown-Vorschau"), comparison ? 1080 : 800, comparison ? 760 : 560,
+            : T("Markdown preview", "Markdown-Vorschau"), comparison ? 1080 : 960, comparison ? 760 : 660,
             new Grid());
         dialog.Owner = owner ?? this;
         dialog.MinWidth = comparison ? 720 : 540;
@@ -38,7 +38,6 @@ public sealed partial class MainWindow
 
 internal sealed class PreviewWindow : IDisposable
 {
-    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private readonly Window window;
     private readonly Func<string, string, string> t;
     private readonly CliBridge cli;
@@ -48,15 +47,23 @@ internal sealed class PreviewWindow : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly CancellationToken cancellation;
     private readonly TextBox raw, search;
-    private readonly TextBlock notice, searchStatus, loading;
-    private readonly Button format, rendered, find, previous, next;
+    private readonly TextBlock notice, searchStatus, loading, excerptRange;
+    private readonly Button format, rendered, find, previous, next, previousExcerpt, nextExcerpt;
+    private readonly StackPanel excerptToolbar;
+    private readonly Grid searchEntry;
     private readonly PreviewBrowser browser;
     private readonly PreviewComparison? comparison;
     private readonly DispatcherTimer searchTimer;
     private PreviewContent? content;
+    private PreviewSections? sections;
+    private PreviewExcerpt? excerpt;
+    private PreviewFileVersion fileVersion;
+    private PreviewHit? lastHit;
     private PreviewMapping? marked;
-    private bool rawMode, assetUnavailable, formattedUnavailable;
-    private int searchRevision;
+    private CancellationTokenSource? activeRead;
+    private bool rawMode, preferRawMode, assetUnavailable, formattedUnavailable, changed, partialPosition;
+    private string? readError;
+    private int searchRevision, markRevision;
     private string rawQuery = "";
     private int rawIndex;
     private List<int> rawMatches = [];
@@ -131,7 +138,7 @@ internal sealed class PreviewWindow : IDisposable
         previous.IsEnabled = next.IsEnabled = false;
 
         var searchPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var searchEntry = PreviewAppearance.Entry(search, t("Find in preview", "In der Vorschau suchen"));
+        searchEntry = PreviewAppearance.Entry(search, t("Find in preview", "In der Vorschau suchen"));
         foreach (var control in new FrameworkElement[] { find, searchEntry, previous, next })
         {
             control.Margin = new Thickness(8, 0, 0, 0);
@@ -157,6 +164,27 @@ internal sealed class PreviewWindow : IDisposable
         Grid.SetColumn(searchPanel, 1);
         DockPanel.SetDock(tools, Dock.Top);
         resultPanel.Children.Add(tools);
+
+        previousExcerpt = PreviewAppearance.IconButton("\uE76B", t("Previous excerpt", "Vorheriger Ausschnitt"),
+            () => _ = TurnAsync(true), "previousPreviewExcerpt");
+        nextExcerpt = PreviewAppearance.IconButton("\uE76C", t("Next excerpt", "Nächster Ausschnitt"),
+            () => _ = TurnAsync(false), "nextPreviewExcerpt");
+        excerptRange = MainWindow.Text("", Appearance.MutedKey, 11);
+        AutomationProperties.SetAutomationId(excerptRange, "previewExcerptRange");
+        AutomationProperties.SetLiveSetting(excerptRange, AutomationLiveSetting.Polite);
+        excerptToolbar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8),
+            Visibility = Visibility.Collapsed,
+        };
+        foreach (var control in new FrameworkElement[] { previousExcerpt, nextExcerpt, excerptRange })
+        {
+            control.Margin = new Thickness(0, 0, 8, 0);
+            control.VerticalAlignment = VerticalAlignment.Center;
+            excerptToolbar.Children.Add(control);
+        }
+        DockPanel.SetDock(excerptToolbar, Dock.Top);
+        resultPanel.Children.Add(excerptToolbar);
 
         searchStatus = MainWindow.Text("", Appearance.MutedKey, 11);
         AutomationProperties.SetLiveSetting(searchStatus, AutomationLiveSetting.Polite);
@@ -203,7 +231,15 @@ internal sealed class PreviewWindow : IDisposable
         {
             searchRevision++;
             searchTimer.Stop();
-            searchTimer.Start();
+            if (sections?.IsLong == true)
+            {
+                activeRead?.Cancel();
+                lastHit = null;
+                searchStatus.Text = "";
+                previous.IsEnabled = next.IsEnabled = search.Text.Length > 0 && !changed;
+            }
+            else
+                searchTimer.Start();
         };
         search.PreviewKeyDown += (_, args) =>
         {
@@ -238,25 +274,46 @@ internal sealed class PreviewWindow : IDisposable
     {
         try
         {
-            content = await PreviewData.LoadAsync(cli, result, markdown, t("en", "de"), locations.OutputHash, cancellation);
+            PreviewContent initial;
+            using (var file = await Task.Run(() => PreviewFile.Open(markdown), cancellation))
+            {
+                fileVersion = PreviewFile.Version(file);
+                initial = await PreviewData.LoadAsync(cli, result, markdown, t("en", "de"), locations.OutputHash, cancellation);
+                sections = await Task.Run(() => PreviewSections.Read(file, initial.Text,
+                    initial.MatchesOutput ? locations.OutputHash : null, cancellation), cancellation);
+                if (PreviewFile.Version(file) != fileVersion)
+                    throw new PreviewFileChangedException();
+            }
             cancellation.ThrowIfCancellationRequested();
-            raw.Text = content.Text;
+            content = initial;
+            ShowExcerpt(sections.First);
             SetNotice();
-            browser.View.Visibility = Visibility.Visible;
+            if (sections.IsLong)
+            {
+                var label = t("Find in Markdown file", "In der Markdown-Datei suchen");
+                AutomationProperties.SetName(search, label);
+                search.ToolTip = label + t(" (Enter or F3)", " (Eingabe oder F3)");
+                var placeholder = searchEntry.Children.OfType<TextBlock>().FirstOrDefault();
+                if (placeholder != null)
+                    placeholder.Text = label;
+            }
             await browser.LoadAsync(content);
             cancellation.ThrowIfCancellationRequested();
             loading.Visibility = Visibility.Collapsed;
-            rendered.IsEnabled = format.IsEnabled = search.IsEnabled = find.IsEnabled = true;
-            comparison?.SetOutputVerified(content.MatchesOutput);
+            search.IsEnabled = find.IsEnabled = true;
+            UpdateModes();
+            comparison?.SetOutputVerified(sections.Verified);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error) when (CliBridge.IsOperationError(error) || error is TimeoutException or COMException
-            or DllNotFoundException or WebView2RuntimeNotFoundException or FileFormatException)
+            or DllNotFoundException or WebView2RuntimeNotFoundException or FileFormatException or DecoderFallbackException)
         {
             if (cancellation.IsCancellationRequested)
                 return;
             if (content == null)
-                loading.Text = t("The Markdown preview could not be loaded.", "Die Markdown-Vorschau konnte nicht geladen werden.");
+                loading.Text = error is PreviewFileChangedException
+                    ? t("The Markdown file changed. Reopen the preview.", "Die Markdown-Datei wurde geändert. Öffne die Vorschau erneut.")
+                    : t("The Markdown preview could not be loaded.", "Die Markdown-Vorschau konnte nicht geladen werden.");
             else
             {
                 var code = $"WebView2 {error.GetType().Name} (0x{error.HResult:X8})";
@@ -273,13 +330,9 @@ internal sealed class PreviewWindow : IDisposable
             return;
         formattedUnavailable = true;
         loading.Visibility = Visibility.Collapsed;
-        rendered.IsEnabled = format.IsEnabled = false;
-        search.IsEnabled = find.IsEnabled = true;
-        rawMode = true;
-        comparison?.SetOutputVerified(content?.MatchesOutput == true);
-        UpdateModes();
-        browser.View.Visibility = Visibility.Collapsed;
-        raw.Visibility = Visibility.Visible;
+        search.IsEnabled = find.IsEnabled = !changed;
+        comparison?.SetOutputVerified(!changed && sections?.Verified == true);
+        DisplayMode(true);
         SetNotice();
         _ = FindAsync(0);
     }
@@ -289,18 +342,23 @@ internal sealed class PreviewWindow : IDisposable
         if (content == null)
             return;
         var lines = new List<string>();
-        if (content.Limited)
-            lines.Add(t("Preview limited. Open Markdown to read the complete file.",
-                "Vorschau begrenzt. Die vollständige Datei lässt sich über „Markdown öffnen“ lesen."));
+        if (changed)
+            lines.Add(t("The Markdown file changed. Reopen the preview.", "Die Markdown-Datei wurde geändert. Öffne die Vorschau erneut."));
+        if (readError != null)
+            lines.Add(readError);
+        if (!rawMode && content.Limited && sections?.IsLong != true)
+            lines.Add(t("Rendered preview limited.", "Formatierte Vorschau begrenzt."));
         if (formattedUnavailable)
             lines.Add(t("Formatted view unavailable. Showing Markdown source text.",
                 "Formatierte Ansicht nicht verfügbar. Markdown-Quelltext wird angezeigt."));
-        if (assetUnavailable)
+        if (!rawMode && assetUnavailable)
             lines.Add(t("Some local pictures could not be verified or displayed.",
                 "Einige lokale Bilder konnten nicht geprüft oder angezeigt werden."));
-        if (comparison != null && !content.MatchesOutput)
+        if (comparison != null && !changed && sections?.Verified != true)
             lines.Add(t("Result position unavailable because the output could not be verified.",
                 "Die Ergebnisposition ist ohne bestätigten Dateistand nicht verfügbar."));
+        if (partialPosition)
+            lines.Add(t("Showing the start of this verified position.", "Die Vorschau zeigt den Anfang dieser bestätigten Fundstelle."));
         lines.Add(t("Links are inactive in the preview.", "Links sind in der Vorschau nicht aktiv."));
         notice.Text = string.Join(Environment.NewLine, lines);
     }
@@ -322,16 +380,43 @@ internal sealed class PreviewWindow : IDisposable
 
     private void SetMode(bool showRaw)
     {
-        if (rawMode == showRaw)
+        if (rawMode == showRaw || excerpt != sections?.First || formattedUnavailable)
             return;
-        rawMode = showRaw;
-        raw.Visibility = rawMode ? Visibility.Visible : Visibility.Collapsed;
-        browser.View.Visibility = rawMode ? Visibility.Collapsed : Visibility.Visible;
-        UpdateModes();
+        preferRawMode = showRaw;
+        if (!showRaw && partialPosition)
+            ClearMark();
+        DisplayMode(showRaw);
         if (marked != null && search.Text.Length == 0)
             _ = JumpAsync(marked);
         else
             _ = FindAsync(0);
+    }
+
+    private void DisplayMode(bool showRaw)
+    {
+        rawMode = showRaw;
+        raw.Visibility = showRaw ? Visibility.Visible : Visibility.Collapsed;
+        browser.View.Visibility = showRaw ? Visibility.Collapsed : Visibility.Visible;
+        UpdateModes();
+        SetNotice();
+    }
+
+    private void ShowExcerpt(PreviewExcerpt value, bool forceSource = false)
+    {
+        excerpt = value;
+        raw.Text = value.Text;
+        raw.Select(0, 0);
+        raw.ScrollToLine(0);
+        raw.ScrollToHorizontalOffset(0);
+        if (sections is { IsLong: true } file)
+        {
+            excerptToolbar.Visibility = Visibility.Visible;
+            excerptRange.Text = t($"Bytes {value.Offset + 1:N0}–{value.End:N0} of {file.Length:N0}",
+                $"Bytes {value.Offset + 1:N0}–{value.End:N0} von {file.Length:N0}");
+            previousExcerpt.IsEnabled = !changed && value.Offset > 0;
+            nextExcerpt.IsEnabled = !changed && value.End < file.Length;
+        }
+        DisplayMode(forceSource || formattedUnavailable || preferRawMode || value != sections?.First);
     }
 
     private void UpdateModes()
@@ -340,6 +425,70 @@ internal sealed class PreviewWindow : IDisposable
         format.Background = rawMode ? PreviewAppearance.ModeSelection : PreviewAppearance.ModeTrack;
         rendered.FontWeight = rawMode ? FontWeights.Normal : FontWeights.SemiBold;
         format.FontWeight = rawMode ? FontWeights.SemiBold : FontWeights.Normal;
+        rendered.IsEnabled = format.IsEnabled = content != null && excerpt == sections?.First && !formattedUnavailable;
+    }
+
+    private async Task TurnAsync(bool earlier)
+    {
+        if (sections is not { } file || excerpt is not { } current)
+            return;
+        await ReadAsync((stream, token) => file.Adjacent(stream, current, earlier, token), value =>
+        {
+            ClearMark();
+            lastHit = null;
+            searchStatus.Text = "";
+            ShowExcerpt(value);
+            return true;
+        });
+    }
+
+    private async Task<bool> ReadAsync<T>(Func<Stream, CancellationToken, T> operation, Func<T, bool> apply)
+    {
+        if (changed || cancellation.IsCancellationRequested)
+            return false;
+        activeRead?.Cancel();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        activeRead = request;
+        var token = request.Token;
+        readError = null;
+        SetNotice();
+        try
+        {
+            var value = await Task.Run(() =>
+            {
+                using var file = PreviewFile.Open(markdown);
+                if (PreviewFile.Version(file) != fileVersion)
+                    throw new PreviewFileChangedException();
+                var result = operation(file, token);
+                if (PreviewFile.Version(file) != fileVersion)
+                    throw new PreviewFileChangedException();
+                return result;
+            }, token);
+            return !token.IsCancellationRequested && apply(value);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or DecoderFallbackException or OperationCanceledException)
+        {
+            if (token.IsCancellationRequested)
+                return false;
+            if (error is IOException)
+            {
+                changed = true;
+                ClearMark();
+                search.IsEnabled = find.IsEnabled = previous.IsEnabled = next.IsEnabled = false;
+                previousExcerpt.IsEnabled = nextExcerpt.IsEnabled = false;
+                comparison?.SetOutputVerified(false);
+            }
+            else
+                readError = t("This Markdown excerpt could not be read as UTF-8.",
+                    "Dieser Markdown-Ausschnitt konnte nicht als UTF-8 gelesen werden.");
+            SetNotice();
+            return false;
+        }
+        finally
+        {
+            if (activeRead == request)
+                activeRead = null;
+        }
     }
 
     private async Task FindAsync(int direction)
@@ -347,6 +496,31 @@ internal sealed class PreviewWindow : IDisposable
         searchTimer.Stop();
         if (content == null || !search.IsEnabled || cancellation.IsCancellationRequested)
             return;
+        if (sections is { IsLong: true } file)
+        {
+            if (direction == 0 || search.Text.Length == 0 || excerpt is not { } current)
+                return;
+            string query = search.Text;
+            bool earlier = direction < 0;
+            long start = earlier ? lastHit?.Start ?? current.End : lastHit?.End ?? current.Offset;
+            searchStatus.Text = t("Searching Markdown…", "Markdown wird durchsucht…");
+            await ReadAsync((stream, token) => file.Find(stream, query, start, earlier, token), match =>
+            {
+                searchStatus.Text = match == null ? t("No matches", "Keine Treffer") : "";
+                if (match == null)
+                    return true;
+                ClearMark();
+                lastHit = match;
+                preferRawMode = true;
+                ShowExcerpt(match.Excerpt, forceSource: true);
+                if (match.Excerpt.Selection(match.Start, match.End) is { } selection)
+                    SelectRaw(selection.Start, selection.Length);
+                return true;
+            });
+            if (searchStatus.Text == t("Searching Markdown…", "Markdown wird durchsucht…") && activeRead == null)
+                searchStatus.Text = "";
+            return;
+        }
         int revision = ++searchRevision;
         try
         {
@@ -402,42 +576,61 @@ internal sealed class PreviewWindow : IDisposable
         int line = raw.GetLineIndexFromCharacterIndex(start);
         if (line >= 0)
             raw.ScrollToLine(line);
+        else
+            raw.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (cancellation.IsCancellationRequested || !rawMode || raw.SelectionStart != start
+                    || raw.SelectionLength != count)
+                    return;
+                int visibleLine = raw.GetLineIndexFromCharacterIndex(start);
+                if (visibleLine >= 0)
+                    raw.ScrollToLine(visibleLine);
+            }));
     }
 
     private async Task<bool> JumpAsync(PreviewMapping mapping)
     {
-        if (content is not { MatchesOutput: true } current || cancellation.IsCancellationRequested)
+        if (sections is not { Verified: true } file || content is not { } current || changed)
             return false;
-        marked = mapping;
-        if (rawMode)
+        long end = (long)mapping.Offset + mapping.Length;
+        int revision = ++markRevision;
+        string? anchor = null;
+        bool selectRaw = false;
+        bool located = await ReadAsync((stream, token) => file.Reveal(stream, mapping.Offset, end, token), value =>
         {
-            var bytes = Encoding.UTF8.GetBytes(current.Text);
-            if (mapping.Offset >= bytes.Length)
+            if (revision != markRevision || value?.Selection(mapping.Offset, end, partial: true) is not { } selection)
                 return false;
-            try
+            marked = mapping;
+            lastHit = null;
+            partialPosition = end > value.End;
+            bool forceSource = partialPosition || value != file.First || value.Text.StartsWith('\uFEFF');
+            ShowExcerpt(value, forceSource);
+            if (rawMode)
             {
-                int start = StrictUtf8.GetCharCount(bytes.AsSpan(0, mapping.Offset));
-                int end = (int)Math.Min(bytes.Length, (long)mapping.Offset + mapping.Length);
-                int length = StrictUtf8.GetCharCount(bytes.AsSpan(mapping.Offset, end - mapping.Offset));
-                SelectRaw(start, length);
-                return true;
+                SelectRaw(selection.Start, selection.Length);
+                selectRaw = true;
             }
-            catch (DecoderFallbackException) { return false; }
-        }
-        var anchor = current.Anchors.Where(a => a.Offset <= mapping.Offset && a.Offset + a.Length > mapping.Offset)
-            .MinBy(a => a.Length) ?? current.Anchors.FirstOrDefault(a => a.Offset >= mapping.Offset
-                && a.Offset < (long)mapping.Offset + mapping.Length);
-        return await MarkAsync(anchor?.Id);
+            else
+            {
+                anchor = (current.Anchors.Where(a => a.Offset <= mapping.Offset && a.Offset + a.Length > mapping.Offset)
+                    .MinBy(a => a.Length) ?? current.Anchors.FirstOrDefault(a => a.Offset >= mapping.Offset && a.Offset < end))?.Id;
+            }
+            return true;
+        });
+        return located && revision == markRevision && (selectRaw || await MarkAsync(anchor));
     }
 
     private void ClearMark()
     {
+        markRevision++;
         if (marked == null)
             return;
         marked = null;
+        partialPosition = false;
         if (rawMode)
             raw.Select(raw.CaretIndex, 0);
         _ = MarkAsync(null);
+        SetNotice();
     }
 
     private async Task<bool> MarkAsync(string? id)
@@ -453,6 +646,7 @@ internal sealed class PreviewWindow : IDisposable
         if (cancellation.IsCancellationRequested)
             return;
         lifetime.Cancel();
+        activeRead?.Cancel();
         searchTimer.Stop();
         comparison?.Dispose();
         browser.Dispose();

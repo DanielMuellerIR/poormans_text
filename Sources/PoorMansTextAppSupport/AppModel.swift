@@ -12,6 +12,7 @@ public struct BatchItem: Sendable, Identifiable {
 
     public let input: URL
     public let outcome: Outcome
+    public let recovery: ConversionRecovery?
 
     public var id: String { input.path }
 
@@ -22,7 +23,8 @@ public struct BatchItem: Sendable, Identifiable {
         return nil
     }
 
-    public init(input: URL, outcome: Outcome) {
+    public init(input: URL, outcome: Outcome, recovery: ConversionRecovery? = nil) {
+        self.recovery = recovery
         self.input = input
         self.outcome = outcome
     }
@@ -69,19 +71,119 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var conversionProgress: ConversionProgress?
     @Published public private(set) var cancellationRequested = false
     @Published public private(set) var runningJobs: [BatchRunningJob] = []
+    @Published public private(set) var recovery: ConversionRecovery?
+    private var nextTimeout: TimeInterval?
     private var batchSequence = 0
-    private var batchDisplayItems: [Int: BatchItem] = [:]
+    private var recentItems: [BatchItem] = []
     private var batchDocumentProgress: [Int: ConversionProgress] = [:]
     private var activeCancellation: ConversionCancellationToken?
     private var conversionTask: Task<Void, Never>?
+
+    public struct PendingJob: Identifiable {
+        public let id = UUID()
+        public let inputs: [URL]
+        public let values: ConversionSettings.Values
+        let profile: AppProfileInvocation
+    }
+
+    /// Der Verlauf braucht weder Quellzuordnungen noch Anhänge und Prüfsummen
+    /// alter Ergebnisse. Für den Finder reichen die beiden Pfade.
+    public struct PreviousItem: Identifiable {
+        public let input: URL
+        public let markdownFile: URL?
+        public let error: String?
+        public var id: String { input.path }
+
+        init(_ item: BatchItem) {
+            input = item.input
+            markdownFile = item.result?.markdownFile
+            if case .failed(let reason) = item.outcome { error = reason } else { error = nil }
+        }
+    }
+
+    /// Die Warteschlange bleibt im Fenster. Keine Dateipfade oder Ergebnisse
+    /// zwischen Starts speichern und keine Einstellungen beim Abarbeiten umschalten.
+    @Published public private(set) var pendingJobs: [PendingJob] = []
+    @Published public private(set) var queuePaused = false
+    @Published public private(set) var previousJobs: [[PreviousItem]] = []
+    @Published public private(set) var preflight: BatchPreflight?
+    public enum PlanChoice: Sendable { case original, skipConflicts, renameConflicts, cancel }
+    private var decision: CheckedContinuation<PlanChoice, Never>?
+    private var runningFileJob = false
+
+    public func decidePlan(_ choice: PlanChoice) {
+        let reply = decision
+        decision = nil
+        preflight = nil
+        reply?.resume(returning: choice)
+    }
+
+    public var acceptsQueuedFiles: Bool {
+        !isInstallingPandoc && pendingDrops == 0 && clipboardDraft == nil
+            && (!isConverting || runningFileJob)
+    }
+
+    public func chooseQueuedFiles() {
+        guard acceptsQueuedFiles else { return }
+        enqueue(Self.presentOpenPanel())
+    }
+
+    @discardableResult
+    public func enqueue(_ urls: [URL]) -> Bool {
+        guard acceptsQueuedFiles, !urls.isEmpty else { return false }
+        let job = PendingJob(inputs: urls, values: settings.values, profile: profileInvocation())
+        pendingJobs.append(job)
+        startNextJob()
+        return true
+    }
+
+    public func setQueuePaused(_ pause: Bool) {
+        queuePaused = pause
+        activeCancellation?.setBatchPaused(pause)
+        if !pause { startNextJob() }
+    }
+
+    public func removeJob(_ id: UUID) {
+        pendingJobs.removeAll { $0.id == id }
+        if pendingJobs.isEmpty && !isConverting { queuePaused = false }
+    }
+
+    public func moveJob(_ id: UUID, by offset: Int) {
+        guard let index = pendingJobs.firstIndex(where: { $0.id == id }),
+            pendingJobs.indices.contains(index + offset)
+        else { return }
+        pendingJobs.swapAt(index, index + offset)
+    }
+
+    public func clearPreviousJobs() { previousJobs = [] }
+
+    private func startNextJob() {
+        guard acceptsNewDocuments, clipboardDraft == nil, !queuePaused, !pendingJobs.isEmpty else { return }
+        switch state {
+        case .succeeded(let result):
+            previousJobs.append([PreviousItem(BatchItem(input: result.inputURL, outcome: .succeeded(result)))]
+            )
+        case .batchFinished(let items): previousJobs.append(items.map(PreviousItem.init))
+        case .failed(let input, let message):
+            let sources = failedEnumerationInputs.isEmpty ? input.map { [$0] } ?? [] : failedEnumerationInputs
+            if !sources.isEmpty {
+                previousJobs.append(sources.map { PreviousItem(BatchItem(input: $0, outcome: .failed(message))) })
+            }
+        default: break
+        }
+        let job = pendingJobs.removeFirst()
+        convert(job.inputs, keepingDestinationOverrides: false, queued: job)
+    }
 
     public func cancelConversion() {
         guard isConverting else { return }
         cancellationRequested = true
         activeCancellation?.cancel()
+        decidePlan(.cancel)
     }
 
     private func beginConversion(keepingClipboardDraft: Bool = false) -> ConversionCancellationToken {
+        failedEnumerationInputs = []
         selectedDocumentIndex = nil
         if !keepingClipboardDraft {
             clipboardDraft = nil
@@ -91,11 +193,12 @@ public final class AppModel: ObservableObject {
         let token = ConversionCancellationToken()
         activeCancellation = token
         cancellationRequested = false
+        recovery = nil
         openRejectionMessage = nil
         conversionProgress = nil
         runningJobs = []
         batchSequence = 0
-        batchDisplayItems = [:]
+        recentItems = []
         batchDocumentProgress = [:]
         return token
     }
@@ -107,6 +210,9 @@ public final class AppModel: ObservableObject {
         conversionProgress = nil
         cancellationRequested = false
         runningJobs = []
+        runningFileJob = false
+        if pendingJobs.isEmpty { queuePaused = false }
+        startNextJob()
     }
 
     private func progressHandler(_ token: ConversionCancellationToken) -> ConversionProgressHandler {
@@ -142,6 +248,8 @@ public final class AppModel: ObservableObject {
     /// angenommene Auftrag löscht die Meldung wieder.
     @Published public private(set) var openRejectionMessage: String?
     @Published public private(set) var preview: MarkdownPreview?
+    @Published public private(set) var isCopying = false
+    private var copyGeneration = UUID()
     @Published public private(set) var isLoadingPreview = false
     private var previewTask: Task<Void, Never>?
     private var previewGeneration = UUID()
@@ -153,6 +261,8 @@ public final class AppModel: ObservableObject {
         let identity: ConversionSourceIdentity
     }
     private var retrySelection: BoundSelection?
+    private var completedSelection: BoundSelection?
+    private var lastFileJob: PendingJob?
     private var relativeDirectories: [String: [String]] = [:]
 
     public var conversionOptions: ConversionOptions { settings.values.conversionOptions }
@@ -236,7 +346,7 @@ public final class AppModel: ObservableObject {
     /// aussteht, ist die App belegt: Vorher konnte ein zweiter Drop, ein
     /// Finder-Dienst oder ein Öffnen in diesem Fenster ebenfalls angenommen
     /// werden, und `convert(_:)` verwarf den späteren Auftrag stumm.
-    private var pendingDrops = 0
+    @Published private var pendingDrops = 0
 
     public init(defaults: UserDefaults = .standard, profileStore: ConversionProfileStore = .init()) {
         settings = ConversionSettings(defaults: defaults)
@@ -249,10 +359,17 @@ public final class AppModel: ObservableObject {
     }
 
     public func request(for input: URL, options: ConversionOptions) -> ConversionRequest {
-        let outputRoot = settings.values.destinationFolder
+        request(
+            for: input, options: options, root: settings.values.destinationFolder,
+            exact: usesExactProfileDestination)
+    }
+
+    private func request(for input: URL, options: ConversionOptions, root outputRoot: URL?, exact: Bool)
+        -> ConversionRequest
+    {
         let destination =
             destinationOverrides[input.path]
-            ?? (usesExactProfileDestination
+            ?? (exact
                 ? outputRoot
                 : outputRoot.map {
                     let parent = (relativeDirectories[input.path] ?? []).reduce($0) {
@@ -282,23 +399,28 @@ public final class AppModel: ObservableObject {
         _ requests: [ConversionRequest], original: [BatchItem], slots: [Int], jobs: Int,
         outputRoot: URL?, cancellation: ConversionCancellationToken, profile: AppProfileInvocation
     ) async -> [BatchItem] {
+        let timeout = nextTimeout
+        nextTimeout = nil
         let attempted = Set(slots)
         do { try await Task.detached { try profile.validateBatch() }.value } catch {
             return original.enumerated().map { index, item in
                 attempted.contains(index)
-                    ? BatchItem(input: item.input, outcome: .failed(AppErrorMessage.describe(error))) : item
+                    ? BatchItem(
+                        input: item.input, outcome: .failed(AppErrorMessage.describe(error)),
+                        recovery: ConversionRecovery(error: error)) : item
             }
         }
-        batchDisplayItems = Dictionary(
-            uniqueKeysWithValues: original.enumerated().filter { !attempted.contains($0.offset) }.map {
-                ($0.offset, $0.element)
-            })
+        // Für den Fortschritt vier letzte Ergebnisse behalten. Die endgültige
+        // Liste kommt in Eingabereihenfolge direkt aus dem Konvertierungskern.
+        recentItems = original.enumerated().filter { !attempted.contains($0.offset) }.suffix(4).map(\.element)
         let baseCompleted = original.count - slots.count
         let handler: BatchConversionProgressHandler = { [weak self] event in
             Task { @MainActor in
                 guard let self, self.activeCancellation === cancellation else { return }
                 if let result = event.result {
-                    self.batchDisplayItems[slots[result.index]] = Self.batchItem(result)
+                    if self.recentItems.count == 4 { self.recentItems.removeFirst() }
+                    self.recentItems.append(Self.batchItem(result))
+                    self.batchDocumentProgress.removeValue(forKey: result.index)
                 }
                 guard event.sequence > self.batchSequence else { return }
                 self.batchSequence = event.sequence
@@ -309,7 +431,7 @@ public final class AppModel: ObservableObject {
                     BatchRunningJob(
                         id: slots[$0], input: requests[$0].inputURL, progress: self.batchDocumentProgress[$0])
                 }
-                let finished = self.batchDisplayItems.sorted { $0.key < $1.key }.map(\.value)
+                let finished = self.recentItems
                 self.state = .convertingBatch(
                     BatchProgress(
                         finished: finished, current: self.runningJobs.first?.input ?? event.inputURL,
@@ -322,14 +444,16 @@ public final class AppModel: ObservableObject {
             let outputRoots = outputRoot.map { [$0] } ?? []
             let results = try await Task.detached(priority: .userInitiated) {
                 try BatchConverter().convert(
-                    requests, jobs: jobs, outputRoots: outputRoots, protecting: protectedInputs,
-                    cancellation: cancellation, progress: handler)
+                    requests, jobs: jobs == 0 ? BatchPreflight.parallelism(for: requests) : jobs,
+                    outputRoots: outputRoots, protecting: protectedInputs,
+                    cancellation: cancellation, processTimeout: timeout, progress: handler)
             }.value
             for result in results { updated[slots[result.index]] = Self.batchItem(result) }
         } catch {
             for (index, request) in requests.enumerated() {
                 updated[slots[index]] = BatchItem(
-                    input: request.inputURL, outcome: .failed(AppErrorMessage.describe(error)))
+                    input: request.inputURL, outcome: .failed(AppErrorMessage.describe(error)),
+                    recovery: ConversionRecovery(error: error))
             }
         }
         return updated
@@ -339,7 +463,9 @@ public final class AppModel: ObservableObject {
         switch result.outcome {
         case .success(let value): return BatchItem(input: result.inputURL, outcome: .succeeded(value))
         case .failure(let error):
-            return BatchItem(input: result.inputURL, outcome: .failed(AppErrorMessage.describe(error)))
+            return BatchItem(
+                input: result.inputURL, outcome: .failed(AppErrorMessage.describe(error)),
+                recovery: ConversionRecovery(error: error))
         }
     }
 
@@ -441,6 +567,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func closePreview() {
+        copyGeneration = UUID()
         previewTask?.cancel()
         previewTask = nil
         previewGeneration = UUID()
@@ -448,25 +575,40 @@ public final class AppModel: ObservableObject {
         isLoadingPreview = false
     }
 
-    public func copyMarkdown(to pasteboard: NSPasteboard = .general) {
-        guard let result = selectedOutput else { return }
+    public func copyMarkdown(to pasteboard: NSPasteboard = .general) async {
+        guard let result = selectedOutput, !isCopying else { return }
+        let revision = pasteboard.changeCount
+        let generation = copyGeneration
+        let draft = clipboardDraft
+        isCopying = true
+        defer { isCopying = false }
         do {
-            if clipboardDraft != nil {
-                let outcome = try RichTextClipboard.clipboardOutcome(from: result)
-                pasteboard.clearContents()
-                guard pasteboard.setString(outcome.markdown, forType: .string) else {
-                    throw AppClipboardWriteError()
-                }
+            // Der temporäre Entwurf muss bis zum Ende des Lesens leben.
+            let task = Task.detached(priority: .userInitiated) {
+                if draft != nil { return try RichTextClipboard.clipboardOutcome(from: result) }
+                let complete = try MarkdownPreview.read(result.markdownFile, limit: Int.max - 1)
+                return ClipboardOutcome(markdown: complete.text, warnings: [])
+            }
+            let outcome = try await withTaskCancellationHandler(
+                operation: { try await task.value },
+                onCancel: { task.cancel() })
+            guard !Task.isCancelled, generation == copyGeneration,
+                result.markdownFile == selectedOutput?.markdownFile
+            else { return }
+            guard pasteboard.changeCount == revision else {
+                actionMessage = NSLocalizedString(
+                    "The clipboard changed. Copy again to replace its contents.", comment: "")
+                return
+            }
+            pasteboard.clearContents()
+            guard pasteboard.setString(outcome.markdown, forType: .string) else {
+                throw AppClipboardWriteError()
+            }
+            if draft != nil {
                 closePreview()
                 clipboardDraft = nil
                 state = .copiedToClipboard(outcome)
-                return
-            }
-            let text = try String(contentsOf: result.markdownFile, encoding: .utf8)
-            pasteboard.clearContents()
-            guard pasteboard.setString(text, forType: .string) else {
-                actionMessage = NSLocalizedString(
-                    "The Markdown could not be placed on the clipboard.", comment: "")
+                startNextJob()
                 return
             }
             actionMessage =
@@ -475,14 +617,102 @@ public final class AppModel: ObservableObject {
                 : NSLocalizedString(
                     "Markdown copied. Image and attachment files were not copied; relative links require the output folder.",
                     comment: "")
-        } catch { actionMessage = AppErrorMessage.describe(error) }
+        } catch {
+            if generation == copyGeneration { actionMessage = AppErrorMessage.describe(error) }
+        }
     }
+
+    public var canRetryWithOCR: Bool {
+        guard !isClipboardResult, let result = selectedResult, let values = lastFileJob?.values,
+            result.format == .image || result.format == .pdf
+        else { return false }
+        let inactive =
+            result.format == .pdf
+            ? values.pdfTextRecognition == .disabled : values.imageTextRecognition == .disabled
+        return inactive
+            || result.diagnostics.contains {
+                ["pdf.pageTextUnavailable", "pdf.ocrFailed", "image.textUnavailable", "image.ocrFailed"]
+                    .contains($0.code)
+            }
+    }
+
+    /// Erzeugt ein zweites Ergebnis. Eine Bereichsauswahl bleibt an ihre
+    /// Originaldatei gebunden, die gespeicherten OCR-Optionen bleiben bestehen.
+    public func retryWithOCR() {
+        guard acceptsNewDocuments, canRetryWithOCR, let result = selectedResult,
+            let job = lastFileJob
+        else { return }
+        let input = result.inputURL
+        guard
+            let output = BatchConverter.availableAlternative(
+                to: result.outputDirectory,
+                layout: job.values.outputLayout)
+        else {
+            actionMessage = NSLocalizedString("No free output name was found.", comment: "")
+            return
+        }
+        var values = job.values
+        values.imageTextRecognition = .enabled
+        values.pdfTextRecognition = .always
+        let retry = PendingJob(inputs: [input], values: values, profile: job.profile)
+        destinationOverrides[input.path] = output
+        previousJobs.append([PreviousItem(BatchItem(input: input, outcome: .succeeded(result)))])
+        if case .batchFinished(let items) = state, let slot = items.firstIndex(where: { $0.input == input }) {
+            closePreview()
+            let request = ConversionRequest(
+                inputURL: input, destination: .directory(output),
+                options: values.conversionOptions, expectedSourceIdentity: result.sourceIdentity)
+            state = .convertingBatch(BatchProgress(finished: [], current: input, total: items.count))
+            runningFileJob = true
+            let cancellation = beginConversion()
+            conversionTask = Task {
+                defer { finishConversion(cancellation) }
+                let updated = await executeBatch(
+                    [request], original: items, slots: [slot], jobs: 1,
+                    outputRoot: values.destinationFolder, cancellation: cancellation, profile: job.profile)
+                state = .batchFinished(updated)
+            }
+        } else {
+            convertSingle(input, isRetry: true, selection: completedSelection, queued: retry)
+        }
+    }
+
+    public func retryWithExtendedTimeout(_ input: URL) {
+        guard acceptsNewDocuments, failedInputs.contains(input) else { return }
+        nextTimeout = 1_800
+        retryFailed(only: input)
+        if !isConverting { nextTimeout = nil }
+    }
+
+    /// Die vorgeschlagene Alternative wird beim Schreiben erneut atomar geprüft.
+    public func retryWithFreeName(_ input: URL) {
+        guard acceptsNewDocuments, failedInputs.contains(input) else { return }
+        let request = request(for: input, options: conversionOptions)
+        let current: URL
+        switch request.destination {
+        case .adjacentToInput:
+            current = DocumentConverter.defaultOutputDirectory(
+                for: input, layout: request.options.outputLayout)
+        case .directory(let url): current = url
+        case .temporary: return
+        }
+        guard
+            let candidate = BatchConverter.availableAlternative(
+                to: current, layout: request.options.outputLayout)
+        else {
+            chooseAlternativeDestination(for: input)
+            return
+        }
+        chooseAlternativeDestination(for: input) { candidate }
+    }
+
+    public var canRetryBatchPlanning: Bool { !failedEnumerationInputs.isEmpty }
 
     public func retryFailed(only input: URL? = nil) {
         guard acceptsNewDocuments else { return }
         if !failedEnumerationInputs.isEmpty {
-            // Der Filter galt hier nicht: Ein „nur dieses eine noch einmal"
-            // versuchte alle gescheiterten Eingaben erneut.
+            // Ein Filter steht für eine gezielte Wiederholung, etwa nachdem
+            // für eine einzelne Datei ein anderes Ziel gewählt wurde.
             let retry =
                 input.map { url in failedEnumerationInputs.filter { $0 == url } }
                 ?? failedEnumerationInputs
@@ -499,7 +729,8 @@ public final class AppModel: ObservableObject {
                 BatchProgress(
                     finished: items.filter { $0.result != nil }, current: first.input, total: items.count))
             let cancellation = beginConversion()
-            let jobs = settings.values.batchParallelism
+            let jobs = settings.values.automaticParallelism ? 0 : settings.values.batchParallelism
+            runningFileJob = true
             let outputRoot = settings.values.destinationFolder
             let profile = profileInvocation()
             let slots = retry.compactMap { item in items.firstIndex { $0.id == item.id } }
@@ -530,7 +761,9 @@ public final class AppModel: ObservableObject {
                 input: input.standardizedFileURL, selection: selection, identity: identity))
     }
 
-    private func convertSingle(_ inputURL: URL, isRetry: Bool, selection: BoundSelection? = nil) {
+    private func convertSingle(
+        _ inputURL: URL, isRetry: Bool, selection: BoundSelection? = nil, queued: PendingJob? = nil
+    ) {
         guard acceptsNewDocuments else {
             return
         }
@@ -541,12 +774,11 @@ public final class AppModel: ObservableObject {
             ?? (isRetry && retrySelection?.input.path == inputURL.standardizedFileURL.path
                 ? retrySelection : nil)
         if bound == nil && InputEnumerator().isSearchableDirectory(inputURL) {
-            convert([inputURL])
+            convert([inputURL], keepingDestinationOverrides: false, queued: queued)
             return
         }
 
         if !isRetry {
-            failedEnumerationInputs = []
             destinationOverrides = [:]
             relativeDirectories = [:]
         }
@@ -554,16 +786,23 @@ public final class AppModel: ObservableObject {
         closePreview()
         actionMessage = nil
         retrySelection = bound
+        runningFileJob = true
+        let values = queued?.values ?? settings.values
+        let profile = queued?.profile ?? profileInvocation()
+        lastFileJob = PendingJob(inputs: [inputURL], values: values, profile: profile)
+        let options = values.conversionOptions
         let base = request(
-            for: inputURL, options: bound?.selection.applying(to: conversionOptions) ?? conversionOptions)
+            for: inputURL, options: bound?.selection.applying(to: options) ?? options,
+            root: values.destinationFolder, exact: profile.exactDestination)
         let request = ConversionRequest(
             inputURL: base.inputURL, destination: base.destination, options: base.options,
             expectedSourceIdentity: bound?.identity)
-        let profile = profileInvocation()
 
         // Die Dateikonvertierung läuft außerhalb des Main Actors, damit das Fenster
         // während textutil und Pandoc weiterhin reagiert.
         let cancellation = beginConversion()
+        let timeout = nextTimeout
+        nextTimeout = nil
         let progress = progressHandler(cancellation)
         conversionTask = Task {
             defer { finishConversion(cancellation) }
@@ -571,12 +810,14 @@ public final class AppModel: ObservableObject {
                 let result = try await Task.detached(priority: .userInitiated) {
                     let resolved = try profile.prepare(request, cancellation: cancellation)
                     return try DocumentConverter().convert(
-                        resolved, progress: progress, cancellation: cancellation)
+                        resolved, progress: progress, cancellation: cancellation, processTimeout: timeout)
                 }.value
+                completedSelection = bound
                 retrySelection = nil
                 state = .succeeded(result)
             } catch {
                 if case ConversionError.cancelled = error { retrySelection = nil }
+                recovery = ConversionRecovery(error: error)
                 state = .failed(input: inputURL, message: AppErrorMessage.describe(error))
             }
         }
@@ -592,30 +833,36 @@ public final class AppModel: ObservableObject {
     ///   gesetzt hat, und „Anderen Namen oder Zielordner wählen…" blieb ohne
     ///   Wirkung.
     public func convert(_ inputURLs: [URL], keepingDestinationOverrides: Bool = false) {
+        convert(inputURLs, keepingDestinationOverrides: keepingDestinationOverrides, queued: nil)
+    }
+
+    private func convert(_ inputURLs: [URL], keepingDestinationOverrides: Bool, queued: PendingJob?) {
         guard acceptsNewDocuments, let first = inputURLs.first else {
             return
         }
         let enumerator = InputEnumerator()
         if inputURLs.count == 1, !enumerator.isSearchableDirectory(first) {
-            failedEnumerationInputs = []
-            convertSingle(first, isRetry: keepingDestinationOverrides)
+            convertSingle(first, isRetry: keepingDestinationOverrides, queued: queued)
             return
         }
 
         retrySelection = nil
         if !keepingDestinationOverrides { destinationOverrides = [:] }
         relativeDirectories = [:]
-        failedEnumerationInputs = []
         state = .convertingBatch(BatchProgress(finished: [], current: first, total: inputURLs.count))
-        let options = conversionOptions
-        let outputRoot = settings.values.destinationFolder
+        runningFileJob = true
+        let values = queued?.values ?? settings.values
+        let options = values.conversionOptions
+        let outputRoot = values.destinationFolder
         let overrides = destinationOverrides
-        let profile = profileInvocation()
+        let profile = queued?.profile ?? profileInvocation()
+        completedSelection = nil
+        lastFileJob = PendingJob(inputs: inputURLs, values: values, profile: profile)
         closePreview()
         actionMessage = nil
 
         let cancellation = beginConversion()
-        let jobs = settings.values.batchParallelism
+        let jobs = values.automaticParallelism ? 0 : values.batchParallelism
         conversionTask = Task {
             defer { finishConversion(cancellation) }
             let inputs: [EnumeratedInput]
@@ -625,13 +872,16 @@ public final class AppModel: ObservableObject {
                 }.value
             } catch {
                 failedEnumerationInputs = inputURLs
-                state = .failed(input: first, message: AppErrorMessage.describe(error))
+                recovery = ConversionRecovery(error: error)
+                state = .failed(
+                    input: (error as? InputEnumerationError)?.inputURL,
+                    message: AppErrorMessage.describe(error))
                 return
             }
 
             relativeDirectories = Dictionary(
                 uniqueKeysWithValues: inputs.map { ($0.url.path, $0.relativeDirectory) })
-            let requests = inputs.map { input in
+            var requests = inputs.map { input in
                 let parent = outputRoot.map { root in
                     input.relativeDirectory.reduce(root) { $0.appendingPathComponent($1, isDirectory: true) }
                 }
@@ -647,12 +897,64 @@ public final class AppModel: ObservableObject {
                     destination: destination.map(ConversionDestination.directory) ?? .adjacentToInput,
                     options: options)
             }
-            let original = inputs.map {
+            var original = inputs.map {
                 BatchItem(
                     input: $0.url, outcome: .failed(AppErrorMessage.describe(ConversionError.cancelled)))
             }
+            var slots = Array(original.indices)
+            // Auch nach einem fehlgeschlagenen Einlesen muss der neu
+            // ermittelte Stapel vor dem ersten Start bestätigt werden.
+            if values.showBatchPlan {
+                do {
+                    let candidates = requests
+                    let plan = try await Task.detached(priority: .userInitiated) {
+                        try profile.validateBatch()
+                        return try BatchPreflight(
+                            candidates, outputRoots: outputRoot.map { [$0] } ?? [],
+                            cancellation: cancellation)
+                    }.value
+                    try cancellation.checkCancellation()
+                    let choice = await withCheckedContinuation { reply in
+                        decision = reply
+                        preflight = plan
+                    }
+                    switch choice {
+                    case .cancel:
+                        state = .idle
+                        return
+                    case .original: break
+                    case .renameConflicts:
+                        requests = plan.entries.map { $0.resolved(rename: true) }
+                        for row in plan.entries where row.conflict {
+                            destinationOverrides[row.request.inputURL.path] = row.alternative
+                        }
+                    case .skipConflicts:
+                        slots = plan.entries.filter { !$0.conflict }.map(\.id)
+                        requests = slots.map { requests[$0] }
+                        for row in plan.entries where row.conflict {
+                            original[row.id] = BatchItem(
+                                input: row.request.inputURL,
+                                outcome: .failed(
+                                    NSLocalizedString(
+                                        "Skipped because the output folder is already taken.", comment: "")),
+                                recovery: .destination)
+                        }
+                        if slots.isEmpty {
+                            state = .batchFinished(original)
+                            return
+                        }
+                    }
+                } catch {
+                    failedEnumerationInputs = inputURLs
+                    recovery = ConversionRecovery(error: error)
+                    state = .failed(
+                        input: (error as? InputEnumerationError)?.inputURL,
+                        message: AppErrorMessage.describe(error))
+                    return
+                }
+            }
             let finished = await executeBatch(
-                requests, original: original, slots: Array(original.indices), jobs: jobs,
+                requests, original: original, slots: slots, jobs: jobs,
                 outputRoot: outputRoot, cancellation: cancellation, profile: profile)
             selectedInput = finished.first(where: { $0.result != nil })?.id
             state = .batchFinished(finished)
@@ -660,7 +962,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard acceptsNewDocuments else {
+        guard acceptsNewDocuments || acceptsQueuedFiles else {
             return false
         }
         let fileProviders = providers.filter {
@@ -674,6 +976,7 @@ public final class AppModel: ObservableObject {
         // Reihenfolge bleibt die des Drops, weil jeder Eintrag nacheinander
         // abgewartet wird. Die Reservierung gilt ab jetzt, noch vor dem ersten
         // `await`, und endet unmittelbar vor `convert`.
+        let shouldQueue = isConverting || !pendingJobs.isEmpty
         pendingDrops += 1
         Task { @MainActor in
             var urls = [URL]()
@@ -683,7 +986,11 @@ public final class AppModel: ObservableObject {
                 }
             }
             pendingDrops -= 1
-            convert(urls)
+            if shouldQueue {
+                if !enqueue(urls) { startNextJob() }
+            } else {
+                convert(urls)
+            }
         }
         return true
     }
@@ -899,7 +1206,7 @@ public final class AppModel: ObservableObject {
     public func pasteRichText(from pasteboard: NSPasteboard = .general) {
         guard acceptsNewDocuments else { return }
         do {
-            let source = try RichTextClipboard.Source.read(from: pasteboard)
+            let source = try RichTextClipboard.Source.read(from: pasteboard, includingPlainText: true)
             let options = conversionOptions
             let profile = profileInvocation()
             closePreview()
@@ -978,6 +1285,8 @@ public final class AppModel: ObservableObject {
     }
 
     public func prepareToTerminate() {
+        pendingJobs = []
+        decidePlan(.cancel)
         activeCancellation?.cancel()
         closePreview()
         clipboardDraft?.discard()
@@ -1000,7 +1309,10 @@ public final class AppModel: ObservableObject {
         destinationOverrides = [:]
         relativeDirectories = [:]
         failedEnumerationInputs = []
+        lastFileJob = nil
+        completedSelection = nil
         state = .idle
+        startNextJob()
     }
 }
 

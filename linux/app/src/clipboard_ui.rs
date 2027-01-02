@@ -1,4 +1,4 @@
-use crate::{Shared, View, clipboard, label, model::tr, set_sources};
+use crate::{Shared, View, clipboard, label, main_window::selected_file, model::tr, set_sources};
 #[cfg(feature = "ui-self-test")]
 use gtk::gio;
 use gtk::{glib, prelude::*};
@@ -17,8 +17,8 @@ pub(crate) fn attach_clipboard(state: &Shared, view: &View) {
     content.set_margin_start(14);
     content.set_margin_end(14);
     content.append(&label(tr(
-        "Angebotene Originalkodierung wählen. Reiner Text wird nicht als Legacyformat ausgegeben.",
-        "Choose an offered original encoding. Plain text is not relabelled as a legacy format.",
+        "Wähle die angebotene Kodierung. Unformatierter Text wird wörtlich übernommen.",
+        "Choose an offered encoding. Plain text is imported literally.",
     )));
     let refresh =
         gtk::Button::with_label(tr("Angebotene Formate anzeigen", "Show offered formats"));
@@ -29,11 +29,38 @@ pub(crate) fn attach_clipboard(state: &Shared, view: &View) {
     note.set_max_width_chars(64);
     content.append(&note);
     let paste = gtk::Button::with_label(tr("Diese Kodierung übernehmen", "Use this encoding"));
+    let plain = gtk::Button::with_label(tr("Unformatierten Text einfügen", "Paste plain text"));
+    plain.set_tooltip_text(Some(tr(
+        "Übernimmt das UTF-8-Textangebot wörtlich, auch wenn zugleich HTML angeboten wird.",
+        "Imports the offered UTF-8 text literally, even if HTML is also offered.",
+    )));
+    content.append(&plain);
     paste.set_sensitive(false);
     content.append(&paste);
     popup.set_child(Some(&content));
     menu.set_popover(Some(&popup));
     view.source_controls.append(&menu);
+    {
+        let state = state.clone();
+        let view = view.clone();
+        let popup = popup.clone();
+        plain.connect_clicked(move |_| {
+            let offered_plain = clipboard::offers(&view.window.clipboard())
+                .into_iter()
+                .filter(|offer| offer.extension == "txt")
+                .max_by_key(|offer| offer.mime.contains(';'));
+            if let Some(offer) = offered_plain {
+                popup.popdown();
+                begin_clipboard(&state, &view, offer);
+            } else {
+                view.rejection.set_text(tr(
+                    "Die Zwischenablage bietet keinen UTF-8-Klartext an.",
+                    "The clipboard does not offer plain UTF-8 text.",
+                ));
+                popup.popdown();
+            }
+        });
+    }
     let offers = Rc::new(RefCell::new(Vec::<clipboard::Offer>::new()));
     {
         let offers = offers.clone();
@@ -121,7 +148,10 @@ fn begin_clipboard(state: &Shared, view: &View, offer: clipboard::Offer) {
     view.copy.set_sensitive(false);
     view.compare.set_sensitive(false);
     view.source_controls.set_sensitive(false);
+    view.setup_controls.set_sensitive(false);
     view.options.set_sensitive(false);
+    view.queue.set_draft_sensitive(false);
+    view.browser.set_sensitive(false);
     view.convert.set_sensitive(false);
     view.cancel.set_sensitive(true);
     view.status.set_text(tr(
@@ -138,17 +168,14 @@ fn begin_clipboard(state: &Shared, view: &View, offer: clipboard::Offer) {
             (s.generation == generation && !s.cancelled, s.closing)
         };
         next_view.source_controls.set_sensitive(true);
+        next_view.setup_controls.set_sensitive(true);
         next_view.options.set_sensitive(true);
+        next_view.queue.set_draft_sensitive(true);
+        next_view.browser.set_sensitive(true);
         next_view.convert.set_sensitive(true);
         next_view.cancel.set_sensitive(false);
-        let selected = next_state
-            .borrow()
-            .files
-            .get(next_view.files.selected() as usize)
-            .cloned();
-        next_view
-            .files
-            .set_sensitive(!next_state.borrow().files.is_empty());
+        let selected = selected_file(&next_state, &next_view);
+        next_view.files.set_sensitive(next_view.files.is_visible());
         next_view.open.set_sensitive(selected.is_some());
         next_view
             .copy
@@ -164,7 +191,14 @@ fn begin_clipboard(state: &Shared, view: &View, offer: clipboard::Offer) {
                     set_sources(&next_state, &next_view, vec![source.path().to_path_buf()]);
                     next_view.sources.buffer().set_text(&format!(
                         "{} · {}",
-                        tr("Zwischenablage", "Clipboard"),
+                        if source.is_literal_text() {
+                            tr(
+                                "Zwischenablage – unformatierter Text",
+                                "Clipboard – plain text",
+                            )
+                        } else {
+                            tr("Zwischenablage", "Clipboard")
+                        },
                         source.mime
                     ));
                     next_state.borrow_mut().clipboard_source = Some(source);
@@ -198,13 +232,7 @@ fn begin_clipboard(state: &Shared, view: &View, offer: clipboard::Offer) {
     state.borrow_mut().clipboard_read = Some(task);
 }
 pub(crate) fn copy_markdown(state: &Shared, view: &View) {
-    let Some(file) = state
-        .borrow()
-        .files
-        .get(view.files.selected() as usize)
-        .cloned()
-        .filter(|file| file.preview)
-    else {
+    let Some(file) = selected_file(state, view).filter(|file| file.preview) else {
         return;
     };
     let generation = state.borrow().generation;
